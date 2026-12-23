@@ -212,6 +212,8 @@ fn decode_binary(bytes: &[u8], haptics: &Haptics) -> Result<Command, Refused> {
         1 => Pattern::Error,
         2 => Pattern::Tick,
         3 => Pattern::DoubleTick,
+        // 4 is a waveform, which needs samples.
+        5 => Pattern::Alert,
         _ => return Err(refused(NOT_A_HAPTIC)),
     };
     if !haptics.patterns.contains(&pattern) {

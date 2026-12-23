@@ -531,6 +531,7 @@ fn haptic_commands_are_read_the_way_the_ring_reads_them() {
         ),
         // Six bytes from before JSON.
         (vec![0, 2, 7, 0, 0, 0], 7, None),
+        (vec![0, 5, 7, 0, 0, 0], 7, None),
         (waveform(1024), 9, None),
         (waveform(1025), 9, Some("waveform too large")),
         (kind("nope"), 9, undecodable),
