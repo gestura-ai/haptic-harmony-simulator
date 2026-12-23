@@ -1377,7 +1377,7 @@ dependencies = [
 [[package]]
 name = "gestura-device"
 version = "0.1.0"
-source = "git+https://github.com/gestura-ai/gestura-sdk?rev=af7381670fe9f8790d75e9e2bdf7e3503c3b7e74#af7381670fe9f8790d75e9e2bdf7e3503c3b7e74"
+source = "git+https://github.com/gestura-ai/gestura-sdk?rev=4f53ebc9edbadfe90d9cc98e4b023f07ffc8c316#4f53ebc9edbadfe90d9cc98e4b023f07ffc8c316"
 dependencies = [
  "async-trait",
  "gestura-protocol",
@@ -1390,7 +1390,7 @@ dependencies = [
 [[package]]
 name = "gestura-protocol"
 version = "0.4.1"
-source = "git+https://github.com/gestura-ai/gestura-sdk?rev=af7381670fe9f8790d75e9e2bdf7e3503c3b7e74#af7381670fe9f8790d75e9e2bdf7e3503c3b7e74"
+source = "git+https://github.com/gestura-ai/gestura-sdk?rev=4f53ebc9edbadfe90d9cc98e4b023f07ffc8c316#4f53ebc9edbadfe90d9cc98e4b023f07ffc8c316"
 dependencies = [
  "js-sys",
  "serde",
