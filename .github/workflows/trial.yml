@@ -1,0 +1,119 @@
+name: Trial
+# Packs the installers with a certificate made on the spot. Nothing is kept.
+on:
+  push:
+    branches: [test/installer-packing]
+permissions:
+  contents: read
+jobs:
+  settings:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Which settings exist
+        env:
+          VAR_APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY != '' }}
+          VAR_APPLE_ID: ${{ vars.APPLE_ID != '' }}
+          VAR_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID != '' }}
+          HAS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
+          HAS_APPLE_INSTALLER_CERTIFICATE: ${{ secrets.APPLE_INSTALLER_CERTIFICATE != '' }}
+          HAS_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD != '' }}
+          HAS_KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD != '' }}
+          HAS_ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME != '' }}
+          HAS_ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD != '' }}
+          HAS_ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID != '' }}
+          HAS_ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET != '' }}
+        run: env | grep -E '^(VAR|HAS)_' | sort
+  pack:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, bundles: nsis, signing: --config packaging/windows/signing.conf.json }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, bundles: msi, signing: --config packaging/windows/signing.conf.json }
+          - { runner: macos-15, target: aarch64-apple-darwin, bundles: dmg }
+    runs-on: ${{ matrix.runner }}
+    name: Pack ${{ matrix.bundles }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - run: npm ci && npm run build
+        working-directory: ui
+      - run: npm install -g @tauri-apps/cli@2.11.5
+      - run: touch THIRD_PARTY_NOTICES.txt RUST_LIBRARY_NOTICES.html
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Windows'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Make a certificate for this run
+        if: runner.os == 'Windows'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/jsign.jar" https://github.com/ebourg/jsign/releases/download/7.1/jsign-7.1.jar
+          echo "cfb48b07fdd2ee199bfc9e71d8dccdde67a799c4793602e446c7a101be62b3c4 *$RUNNER_TEMP/jsign.jar" | sha256sum --check
+          echo "JSIGN_JAR=$RUNNER_TEMP/jsign.jar" >> "$GITHUB_ENV"
+          keytool -genkeypair -alias trial -keyalg RSA -keysize 2048 -dname "CN=trial" -ext eku=codeSigning -validity 2 \
+            -storetype PKCS12 -keystore "$RUNNER_TEMP/trial.p12" -storepass trial-only
+          python - <<'PY'
+          import os, pathlib
+          p = pathlib.Path('scripts/sign_windows.py')
+          s = p.read_text()
+          store = os.environ['RUNNER_TEMP'].replace('\\', '/') + '/trial.p12'
+          assert '"--storetype", "ESIGNER"' in s
+          s = s.replace('"--storetype", "ESIGNER"', f'"--storetype", "PKCS12", "--keystore", "{store}"')
+          s = s.replace('f"{env[\'ESIGNER_USERNAME\']}|{env[\'ESIGNER_PASSWORD\']}"', '"trial-only"')
+          s = s.replace('totp_secret(env["ESIGNER_TOTP_SECRET"])', '"trial-only"')
+          s = s.replace('    run = command(', f'    open("{store}.log", "a").write(sys.argv[1] + "\\n")\n    run = command(')
+          p.write_text(s)
+          PY
+      - name: Pack
+        env:
+          ESIGNER_CREDENTIAL_ID: trial
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
+        run: tauri build --config packaging/notices/release.conf.json ${{ matrix.signing }} --target ${{ matrix.target }} --features tauri-gui --bundles ${{ matrix.bundles }} -- --no-default-features
+      - name: What was signed
+        if: always() && runner.os == 'Windows'
+        run: cat "$RUNNER_TEMP/trial.p12.log"
+      - name: Look at the Windows result
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-ChildItem target -Recurse -Include *.msi,*setup*.exe,haptic-harmony-simulation.exe | Where-Object { $_.FullName -notmatch 'deps' } | ForEach-Object {
+            $s = Get-AuthenticodeSignature $_.FullName
+            "{0} {1} {2} {3} timestamp={4}" -f $_.FullName, $_.Length, $s.Status, $s.SignerCertificate.Subject, [bool]$s.TimeStamperCertificate }
+          7z l (Get-ChildItem target -Recurse -Include *.msi,*setup*.exe | Select-Object -First 1).FullName
+      - name: Install it and start the program
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $f = Get-ChildItem target -Recurse -Include *.msi,*setup*.exe | Select-Object -First 1
+          if ($f.Extension -eq '.msi') { $p = Start-Process msiexec -ArgumentList '/i',"`"$($f.FullName)`"",'/qn','/l*v','msi.log' -Wait -PassThru } else { $p = Start-Process $f.FullName -ArgumentList '/S' -Wait -PassThru }
+          "installer exit code $($p.ExitCode)"
+          $d = Get-ChildItem 'C:\Program Files' -Directory -Filter '*aptic*'
+          Get-ChildItem $d.FullName -Recurse | Select-Object FullName, Length | Format-Table -AutoSize -Wrap
+          $exe = Get-ChildItem $d.FullName -Recurse -Filter haptic-harmony-simulation.exe | Select-Object -First 1
+          $r = Start-Process $exe.FullName -PassThru
+          Start-Sleep 12
+          "running after 12 s: $(-not $r.HasExited)"
+          if ($r.HasExited) { throw "program ended with $($r.ExitCode)" }
+          "window title: $((Get-Process -Id $r.Id).MainWindowTitle)"
+          Stop-Process -Id $r.Id
+      - name: Look at the macOS result
+        if: runner.os == 'macOS'
+        run: |
+          dmg=$(find target -name '*.dmg' | head -1); ls -l "$dmg"
+          hdiutil attach "$dmg" -mountpoint /tmp/vol -nobrowse -quiet
+          find /tmp/vol -maxdepth 5 | head -40
+          app=$(find /tmp/vol -maxdepth 1 -name '*.app')
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -d --entitlements - "$app"
+          cp -R "$app" /tmp/a.app; open /tmp/a.app; sleep 12
+          pgrep -fl haptic-harmony
