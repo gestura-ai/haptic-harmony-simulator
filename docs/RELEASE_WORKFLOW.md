@@ -38,11 +38,14 @@ The workflow fails immediately if:
 2. **Validate**
    - runs cross-platform checks before packaging
    - runs the Linux all-features surface in CI
-3. **Package**
+3. **Third-party notices**
+   - writes the licence of every library that the program includes, and stops at a licence that `packaging/notices/about.toml` doesn't list
+4. **Package**
    - builds the Linux bundles and CLI archive
    - builds and signs the macOS and Windows installers and CLI archives, each only when all of its signing secrets are set
+   - puts `LICENSE`, `THIRD_PARTY_NOTICES.txt` and `RUST_LIBRARY_NOTICES.html` in every package and archive
    - normalizes release asset names
-4. **Sign and draft the GitHub release**
+5. **Sign and draft the GitHub release**
    - generates a unified SHA256 manifest
    - signs every file with GitHub build provenance, which needs no secret, and checks each signature
    - creates a **draft** release with the version's section of `CHANGELOG.md`, saying what is signed and which platforms are left out
@@ -57,7 +60,6 @@ The release workflow publishes normalized installer artifacts and companion CLI 
   - `haptic-harmony-simulation-macos-x64.dmg`
   - `haptic-harmony-simulation-macos-arm64.dmg`
 - Linux
-  - `haptic-harmony-simulation-linux-x64.AppImage`
   - `haptic-harmony-simulation-linux-x64.deb`
   - `haptic-harmony-simulation-linux-x64.rpm` when available
 - Windows
@@ -87,7 +89,7 @@ If a platform's secrets are incomplete, the release has no files for that platfo
 To check a downloaded file:
 
 ```bash
-gh attestation verify haptic-harmony-simulation-linux-x64.AppImage --repo gestura-ai/haptic-harmony-simulator
+gh attestation verify haptic-harmony-simulation-linux-x64.deb --repo gestura-ai/haptic-harmony-simulator
 ```
 
 ## Optional downstream publishing secrets

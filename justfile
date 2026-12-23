@@ -38,7 +38,7 @@ help:
     @echo "  package              # package the app for the current native platform"
     @echo "  package-macos        # build a macOS DMG on macOS"
     @echo "  package-windows      # build Windows NSIS/MSI installers on Windows"
-    @echo "  package-linux        # build Linux AppImage/DEB/RPM packages on Linux"
+    @echo "  package-linux        # build Linux DEB/RPM packages on Linux"
     @echo "  package-all          # print the cross-platform packaging plan"
     @echo "  release-macos        # run the macOS release workflow"
     @echo "  release-windows      # run the Windows release workflow"

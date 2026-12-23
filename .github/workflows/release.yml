@@ -201,9 +201,35 @@ jobs:
         if: matrix.platform == 'linux'
         run: cargo clippy --all-targets --no-default-features --features cli-only,tauri-gui,linux-ble -- -D warnings
 
+  notices:
+    name: Third-party notices
+    needs: prepare
+    if: needs.prepare.outputs.published != 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Write the notices
+        run: |
+          cargo install cargo-about --locked --version 0.9.3 --features cli
+          cargo about generate --locked --fail -c packaging/notices/about.toml \
+            --no-default-features --features tauri-gui \
+            packaging/notices/notices.hbs -o THIRD_PARTY_NOTICES.txt
+          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" RUST_LIBRARY_NOTICES.html
+
+      - name: Upload the notices
+        uses: actions/upload-artifact@v4
+        with:
+          name: notices
+          path: '*_NOTICES.*'
+
   package:
     name: Package ${{ matrix.display_name }}
-    needs: [prepare, validate]
+    needs: [prepare, validate, notices]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -328,13 +354,18 @@ jobs:
           $config.bundle.windows.certificateThumbprint = $env:WINDOWS_CERTIFICATE_THUMBPRINT
           $config | ConvertTo-Json -Depth 100 | Set-Content tauri.conf.json
 
+      - name: Download the third-party notices
+        uses: actions/download-artifact@v4
+        with:
+          name: notices
+
       - name: Build signed Tauri bundles
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-        run: tauri build --target ${{ matrix.target }} --features tauri-gui --bundles ${{ matrix.bundles }} -- --no-default-features
+        run: tauri build --config packaging/notices/release.conf.json --target ${{ matrix.target }} --features tauri-gui --bundles ${{ matrix.bundles }} -- --no-default-features
 
       # Tauri signs the app and its disk image. The program that goes in the
       # command-line archive needs its own signature.
@@ -385,8 +416,13 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           set -euo pipefail
-          test -n "$(find target -path '*/bundle/*' -name '*.AppImage' -type f)"
-          test -n "$(find target -path '*/bundle/*' -name '*.deb' -type f)"
+          deb=$(find target -path '*/bundle/*' -name '*.deb' -type f)
+          rpm=$(find target -path '*/bundle/*' -name '*.rpm' -type f)
+          test -n "$deb" && test -n "$rpm"
+          for file in LICENSE THIRD_PARTY_NOTICES.txt RUST_LIBRARY_NOTICES.html; do
+            dpkg -c "$deb" | grep "/$file$"
+            rpm -qlp "$rpm" | grep "/$file$"
+          done
 
       - name: Collect release assets
         run: |

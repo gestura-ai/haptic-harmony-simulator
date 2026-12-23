@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The settings and haptic test cases shared with the ring firmware run against the simulated ring as well.
 
 ### Changed
+- Every package and archive carries the licences of the libraries in it. The Linux packages are the `.deb` and the `.rpm`; there is no AppImage.
 - Haptics play for any bonded host, as on the ring. They used to need `enrolled`, which nothing outside a test could reach, so every haptic was refused. `--strict` keeps the old rule.
 - The wire types come from `gestura-protocol` instead of a copy that had fallen behind.
 - The library's `BlePeripheral` is replaced by `device::SimDevice` and `device::host::SimLink`. `--ring-type` still works as another name for `--device`.

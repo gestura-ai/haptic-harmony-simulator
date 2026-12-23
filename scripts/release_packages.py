@@ -8,7 +8,7 @@ import os
 
 LINUX = [
     dict(runner="ubuntu-22.04", platform="linux", display_name="Linux x64",
-         target="x86_64-unknown-linux-gnu", arch="x64", bundles="appimage,deb,rpm"),
+         target="x86_64-unknown-linux-gnu", arch="x64", bundles="deb,rpm"),
 ]
 MACOS = [
     dict(runner="macos-15-intel", platform="macos", display_name="macOS x64",
