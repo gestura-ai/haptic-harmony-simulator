@@ -1,0 +1,261 @@
+name: Package
+
+# Builds, signs and checks one platform's files for the Release workflow. It is
+# a workflow of its own so that every signing setting arrives as a secret,
+# which GitHub hides in the log.
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: One entry of the list scripts/release_packages.py makes, as JSON
+        type: string
+        required: true
+    secrets:
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_SIGNING_IDENTITY:
+        required: false
+      APPLE_ID:
+        required: false
+      APPLE_PASSWORD:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+      ESIGNER_USERNAME:
+        required: false
+      ESIGNER_PASSWORD:
+        required: false
+      ESIGNER_CREDENTIAL_ID:
+        required: false
+      ESIGNER_TOTP_SECRET:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    name: ${{ matrix.display_name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include: ${{ fromJSON(format('[{0}]', inputs.package)) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            curl \
+            file \
+            libayatana-appindicator3-dev \
+            libdbus-1-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libudev-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            patchelf \
+            pkg-config \
+            rpm \
+            wget
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: ui
+
+      - name: Build frontend
+        run: npm run build
+        working-directory: ui
+
+      - name: Install Tauri CLI
+        # The same minor version as the tauri crate, so a release is packed as tested.
+        run: npm install -g @tauri-apps/cli@2.11.5
+
+      - name: Verify icon configuration
+        run: ./scripts/verify-icons.sh
+
+      - name: Require macOS signing secrets
+        if: matrix.platform == 'macos'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for secret_name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [[ -z "${!secret_name:-}" ]]; then
+              echo "Missing required macOS signing secret: ${secret_name}" >&2
+              exit 1
+            fi
+          done
+
+      - name: Import Apple developer certificate
+        if: matrix.platform == 'macos'
+        uses: apple-actions/import-codesign-certs@v2
+        with:
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+
+      - name: Set up Java for Windows signing
+        if: matrix.platform == 'windows'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Download the Windows signing tool
+        if: matrix.platform == 'windows'
+        shell: bash
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/jsign.jar" https://github.com/ebourg/jsign/releases/download/7.1/jsign-7.1.jar
+          echo "cfb48b07fdd2ee199bfc9e71d8dccdde67a799c4793602e446c7a101be62b3c4 *$RUNNER_TEMP/jsign.jar" | sha256sum --check
+          echo "JSIGN_JAR=$RUNNER_TEMP/jsign.jar" >> "$GITHUB_ENV"
+
+      - name: Download the third-party notices
+        uses: actions/download-artifact@v4
+        with:
+          name: notices
+
+      - name: Build signed Tauri bundles
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          ESIGNER_USERNAME: ${{ matrix.platform == 'windows' && secrets.ESIGNER_USERNAME || '' }}
+          ESIGNER_PASSWORD: ${{ matrix.platform == 'windows' && secrets.ESIGNER_PASSWORD || '' }}
+          ESIGNER_CREDENTIAL_ID: ${{ matrix.platform == 'windows' && secrets.ESIGNER_CREDENTIAL_ID || '' }}
+          ESIGNER_TOTP_SECRET: ${{ matrix.platform == 'windows' && secrets.ESIGNER_TOTP_SECRET || '' }}
+        run: tauri build --config packaging/notices/release.conf.json ${{ matrix.signing }} --target ${{ matrix.target }} --features tauri-gui --bundles ${{ matrix.bundles }} -- --no-default-features
+
+      # Tauri signs the app and its installers. The program that goes in the
+      # command-line archive needs its own signature.
+      - name: Sign the macOS command-line program
+        if: matrix.platform == 'macos'
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          program=target/${{ matrix.target }}/release/haptic-harmony-simulation
+          codesign --force --options runtime --timestamp --entitlements entitlements.plist --sign "$APPLE_SIGNING_IDENTITY" "$program"
+          codesign --verify --strict --verbose=2 "$program"
+
+      # Tauri has Apple check the app, not the disk image or the command-line
+      # program. Without that, a Mac refuses them once they are downloaded.
+      - name: Have Apple notarize the disk image and the command-line program
+        if: matrix.platform == 'macos'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          dmg=$(find target -path '*/bundle/dmg/*' -name '*.dmg' -type f | head -1)
+          zip="$RUNNER_TEMP/program.zip"
+          ditto -c -k target/${{ matrix.target }}/release/haptic-harmony-simulation "$zip"
+          for file in "$dmg" "$zip"; do
+            xcrun notarytool submit "$file" --wait --timeout 30m \
+              --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" | tee notary.txt
+            grep -q 'status: Accepted' notary.txt
+          done
+          xcrun stapler staple "$dmg"
+
+      - name: Sign the Windows command-line program
+        if: matrix.platform == 'windows'
+        env:
+          ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
+          ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
+          ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
+          ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
+        run: python scripts/sign_windows.py target/${{ matrix.target }}/release/haptic-harmony-simulation.exe
+
+      - name: Verify macOS signatures
+        if: matrix.platform == 'macos'
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find target -path '*/bundle/*' -name '*.app' -type d | head -1)
+          DMG_PATH=$(find target -path '*/bundle/*' -name '*.dmg' -type f | head -1)
+
+          test -n "$APP_PATH"
+          test -n "$DMG_PATH"
+
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          xcrun stapler validate "$APP_PATH"
+          codesign --verify --verbose=2 "$DMG_PATH"
+          xcrun stapler validate "$DMG_PATH"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG_PATH"
+
+      - name: Verify Windows signatures
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $nsis = Get-ChildItem -Path target -Recurse -Filter *.exe | Where-Object { $_.FullName -match '\\bundle\\nsis\\' } | Select-Object -First 1
+          $msi = Get-ChildItem -Path target -Recurse -Filter *.msi | Where-Object { $_.FullName -match '\\bundle\\(msi|wix)\\' } | Select-Object -First 1
+
+          $program = Get-AuthenticodeSignature -FilePath 'target\${{ matrix.target }}\release\haptic-harmony-simulation.exe'
+
+          if (-not $nsis) { throw 'NSIS installer was not produced.' }
+          if (-not $msi) { throw 'MSI installer was not produced.' }
+
+          $nsisSig = Get-AuthenticodeSignature -FilePath $nsis.FullName
+          $msiSig = Get-AuthenticodeSignature -FilePath $msi.FullName
+
+          if ($nsisSig.Status -ne 'Valid') { throw "NSIS signature is $($nsisSig.Status): $($nsisSig.StatusMessage)" }
+          if ($program.Status -ne 'Valid') { throw "Program signature is $($program.Status): $($program.StatusMessage)" }
+          if ($msiSig.Status -ne 'Valid') { throw "MSI signature is $($msiSig.Status): $($msiSig.StatusMessage)" }
+
+      - name: Verify Linux bundles
+        if: matrix.platform == 'linux'
+        run: |
+          set -euo pipefail
+          deb=$(find target -path '*/bundle/*' -name '*.deb' -type f)
+          rpm=$(find target -path '*/bundle/*' -name '*.rpm' -type f)
+          test -n "$deb" && test -n "$rpm"
+          for file in LICENSE NOTICE THIRD_PARTY_NOTICES.txt RUST_LIBRARY_NOTICES.html; do
+            dpkg -c "$deb" | grep "/$file$"
+            rpm -qlp "$rpm" | grep "/$file$"
+          done
+          # The packages use the system's own libraries.
+          if dpkg -c "$deb" | grep '\.so'; then exit 1; fi
+          if rpm -qlp "$rpm" | grep '\.so'; then exit 1; fi
+
+      - name: Collect release assets
+        run: |
+          python scripts/collect_release_assets.py \
+            --platform ${{ matrix.platform }} \
+            --arch ${{ matrix.arch }} \
+            --target ${{ matrix.target }} \
+            --output-dir dist/release/${{ matrix.platform }}-${{ matrix.arch }}
+
+      - name: Upload packaged artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/release/${{ matrix.platform }}-${{ matrix.arch }}

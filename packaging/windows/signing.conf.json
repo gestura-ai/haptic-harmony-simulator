@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "windows": {
+      "signCommand": {
+        "cmd": "python",
+        "args": ["scripts/sign_windows.py", "%1"]
+      }
+    }
+  }
+}

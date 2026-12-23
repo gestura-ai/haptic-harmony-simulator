@@ -1,7 +1,7 @@
 # ![](./icons/32x32.png) Gestura simulator
 
 [![Rust](https://img.shields.io/badge/rust-1.85+-orange.svg)](https://www.rust-lang.org)
-[![License](https://img.shields.io/badge/License-GPSL--1.1-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
 Simulates Gestura hardware on a computer: its touch and motion sensors,
 haptics, battery and charger, and the Bluetooth messages it sends and takes.
@@ -132,4 +132,4 @@ how to make one.
 
 ## License
 
-Gestura Prosperity Software License 1.1 (GPSL-1.1); see [LICENSE](LICENSE).
+Apache 2.0; see [LICENSE](LICENSE).

@@ -16,7 +16,7 @@ echo "========================================="
 
 [[ -d .github/workflows ]] || fail ".github/workflows directory not found"
 
-for workflow in ci.yml release.yml package-managers.yml; do
+for workflow in ci.yml release.yml package.yml package-managers.yml; do
   [[ -f ".github/workflows/${workflow}" ]] || fail "Missing workflow: ${workflow}"
   ok "Found workflow: ${workflow}"
 done
@@ -25,12 +25,12 @@ grep -q "tags:" .github/workflows/release.yml || fail "release.yml is not tag-dr
 grep -q "workflow_dispatch:" .github/workflows/release.yml || fail "release.yml is missing workflow_dispatch"
 grep -q -- "--draft" .github/workflows/release.yml || fail "release.yml does not leave a draft release"
 grep -q "actions/attest-build-provenance" .github/workflows/release.yml || fail "release.yml does not sign build provenance"
-grep -q "actions/upload-artifact@v4" .github/workflows/release.yml || fail "release.yml is missing artifact upload"
+grep -q "actions/upload-artifact@v4" .github/workflows/package.yml || fail "package.yml is missing artifact upload"
 grep -q "actions/download-artifact@v4" .github/workflows/release.yml || fail "release.yml is missing artifact download"
 grep -q "APPLE_CERTIFICATE" .github/workflows/release.yml || fail "release.yml is missing macOS signing secrets"
-grep -q "WINDOWS_CERTIFICATE" .github/workflows/release.yml || fail "release.yml is missing Windows signing secrets"
-grep -q "codesign --verify" .github/workflows/release.yml || fail "release.yml is missing macOS signature verification"
-grep -q "Get-AuthenticodeSignature" .github/workflows/release.yml || fail "release.yml is missing Windows signature verification"
+grep -q "ESIGNER_USERNAME" .github/workflows/release.yml || fail "release.yml is missing Windows signing secrets"
+grep -q "codesign --verify" .github/workflows/package.yml || fail "package.yml is missing macOS signature verification"
+grep -q "Get-AuthenticodeSignature" .github/workflows/package.yml || fail "package.yml is missing Windows signature verification"
 ok "release.yml includes tag gating, packaging, signing, and a draft release"
 
 grep -q "types:" .github/workflows/package-managers.yml || fail "package-managers.yml is missing release trigger configuration"
@@ -48,6 +48,7 @@ import yaml
 for path in [
     pathlib.Path('.github/workflows/ci.yml'),
     pathlib.Path('.github/workflows/release.yml'),
+    pathlib.Path('.github/workflows/package.yml'),
     pathlib.Path('.github/workflows/package-managers.yml'),
 ]:
     yaml.safe_load(path.read_text())

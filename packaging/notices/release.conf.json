@@ -2,6 +2,7 @@
   "bundle": {
     "resources": {
       "LICENSE": "LICENSE",
+      "NOTICE": "NOTICE",
       "RUST_LIBRARY_NOTICES.html": "RUST_LIBRARY_NOTICES.html",
       "THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt"
     }

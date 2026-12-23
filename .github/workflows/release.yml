@@ -14,6 +14,10 @@ on:
       tag:
         description: 'Tag of the release to prepare (for example v0.2.0)'
         required: true
+      sign_windows:
+        description: 'Build the Windows installers. Each file signed counts against the SSL.com plan'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -95,12 +99,16 @@ jobs:
         env:
           HAS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
           HAS_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
-          HAS_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY != '' }}
-          HAS_APPLE_ID: ${{ secrets.APPLE_ID != '' }}
+          HAS_APPLE_SIGNING_IDENTITY: ${{ (secrets.APPLE_SIGNING_IDENTITY || vars.APPLE_SIGNING_IDENTITY) != '' }}
+          HAS_APPLE_ID: ${{ (secrets.APPLE_ID || vars.APPLE_ID) != '' }}
           HAS_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD != '' }}
-          HAS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
-          HAS_WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
-          HAS_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD != '' }}
+          HAS_APPLE_TEAM_ID: ${{ (secrets.APPLE_TEAM_ID || vars.APPLE_TEAM_ID) != '' }}
+          HAS_ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME != '' }}
+          HAS_ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD != '' }}
+          HAS_ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID != '' }}
+          HAS_ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET != '' }}
+          SIGN_WINDOWS: ${{ inputs.sign_windows || false }}
+          ON_MAIN: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
         run: python3 scripts/release_packages.py
 
   validate:
@@ -222,215 +230,27 @@ jobs:
           path: '*_NOTICES.*'
 
   package:
-    name: Package ${{ matrix.display_name }}
+    name: Package
     needs: [prepare, validate, notices]
-    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.prepare.outputs.packages) }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install Linux system dependencies
-        if: matrix.platform == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            curl \
-            file \
-            libayatana-appindicator3-dev \
-            libdbus-1-dev \
-            librsvg2-dev \
-            libssl-dev \
-            libudev-dev \
-            libwebkit2gtk-4.1-dev \
-            libxdo-dev \
-            patchelf \
-            pkg-config \
-            rpm \
-            wget
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 'lts/*'
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-
-      - name: Install frontend dependencies
-        run: npm ci
-        working-directory: ui
-
-      - name: Build frontend
-        run: npm run build
-        working-directory: ui
-
-      - name: Install Tauri CLI
-        run: npm install -g @tauri-apps/cli@v2
-
-      - name: Verify icon configuration
-        run: ./scripts/verify-icons.sh
-
-      - name: Require macOS signing secrets
-        if: matrix.platform == 'macos'
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          for secret_name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
-            if [[ -z "${!secret_name:-}" ]]; then
-              echo "Missing required macOS signing secret: ${secret_name}" >&2
-              exit 1
-            fi
-          done
-
-      - name: Import Apple developer certificate
-        if: matrix.platform == 'macos'
-        uses: apple-actions/import-codesign-certs@v2
-        with:
-          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
-          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-
-      - name: Require Windows signing secrets
-        if: matrix.platform == 'windows'
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE) -or [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD)) {
-            throw 'Missing WINDOWS_CERTIFICATE or WINDOWS_CERTIFICATE_PASSWORD secret.'
-          }
-
-      - name: Import Windows signing certificate
-        if: matrix.platform == 'windows'
-        id: windows_cert
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          New-Item -ItemType Directory -Force -Path certificate | Out-Null
-          Set-Content -Path certificate\tempCert.txt -Value $env:WINDOWS_CERTIFICATE
-          certutil -decode certificate\tempCert.txt certificate\certificate.pfx | Out-Null
-          Remove-Item certificate\tempCert.txt
-
-          $password = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
-          $imported = Import-PfxCertificate -FilePath certificate\certificate.pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
-          if (-not $imported) {
-            throw 'Failed to import Windows signing certificate.'
-          }
-
-          "thumbprint=$($imported.Thumbprint)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-
-      - name: Patch Windows Tauri signing thumbprint
-        if: matrix.platform == 'windows'
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE_THUMBPRINT: ${{ steps.windows_cert.outputs.thumbprint }}
-        run: |
-          $config = Get-Content tauri.conf.json -Raw | ConvertFrom-Json
-          $config.bundle.windows.certificateThumbprint = $env:WINDOWS_CERTIFICATE_THUMBPRINT
-          $config | ConvertTo-Json -Depth 100 | Set-Content tauri.conf.json
-
-      - name: Download the third-party notices
-        uses: actions/download-artifact@v4
-        with:
-          name: notices
-
-      - name: Build signed Tauri bundles
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-        run: tauri build --config packaging/notices/release.conf.json --target ${{ matrix.target }} --features tauri-gui --bundles ${{ matrix.bundles }} -- --no-default-features
-
-      # Tauri signs the app and its disk image. The program that goes in the
-      # command-line archive needs its own signature.
-      - name: Sign the macOS command-line program
-        if: matrix.platform == 'macos'
-        env:
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-        run: |
-          program=target/${{ matrix.target }}/release/haptic-harmony-simulation
-          codesign --force --options runtime --timestamp --entitlements entitlements.plist --sign "$APPLE_SIGNING_IDENTITY" "$program"
-          codesign --verify --strict --verbose=2 "$program"
-
-      - name: Verify macOS signatures
-        if: matrix.platform == 'macos'
-        run: |
-          set -euo pipefail
-          APP_PATH=$(find target -path '*/bundle/*' -name '*.app' -type d | head -1)
-          DMG_PATH=$(find target -path '*/bundle/*' -name '*.dmg' -type f | head -1)
-
-          test -n "$APP_PATH"
-          test -n "$DMG_PATH"
-
-          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
-          xcrun stapler validate "$APP_PATH"
-          codesign --verify --verbose=2 "$DMG_PATH"
-          spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG_PATH"
-
-      - name: Verify Windows signatures
-        if: matrix.platform == 'windows'
-        shell: pwsh
-        run: |
-          $nsis = Get-ChildItem -Path target -Recurse -Filter *.exe | Where-Object { $_.FullName -match '\\bundle\\nsis\\' } | Select-Object -First 1
-          $msi = Get-ChildItem -Path target -Recurse -Filter *.msi | Where-Object { $_.FullName -match '\\bundle\\(msi|wix)\\' } | Select-Object -First 1
-
-          $program = Get-AuthenticodeSignature -FilePath 'target\${{ matrix.target }}\release\haptic-harmony-simulation.exe'
-
-          if (-not $nsis) { throw 'NSIS installer was not produced.' }
-          if (-not $msi) { throw 'MSI installer was not produced.' }
-
-          $nsisSig = Get-AuthenticodeSignature -FilePath $nsis.FullName
-          $msiSig = Get-AuthenticodeSignature -FilePath $msi.FullName
-
-          if ($nsisSig.Status -ne 'Valid') { throw "NSIS signature is $($nsisSig.Status): $($nsisSig.StatusMessage)" }
-          if ($program.Status -ne 'Valid') { throw "Program signature is $($program.Status): $($program.StatusMessage)" }
-          if ($msiSig.Status -ne 'Valid') { throw "MSI signature is $($msiSig.Status): $($msiSig.StatusMessage)" }
-
-      - name: Verify Linux bundles
-        if: matrix.platform == 'linux'
-        run: |
-          set -euo pipefail
-          deb=$(find target -path '*/bundle/*' -name '*.deb' -type f)
-          rpm=$(find target -path '*/bundle/*' -name '*.rpm' -type f)
-          test -n "$deb" && test -n "$rpm"
-          for file in LICENSE THIRD_PARTY_NOTICES.txt RUST_LIBRARY_NOTICES.html; do
-            dpkg -c "$deb" | grep "/$file$"
-            rpm -qlp "$rpm" | grep "/$file$"
-          done
-
-      - name: Collect release assets
-        run: |
-          python scripts/collect_release_assets.py \
-            --platform ${{ matrix.platform }} \
-            --arch ${{ matrix.arch }} \
-            --target ${{ matrix.target }} \
-            --output-dir dist/release/${{ matrix.platform }}-${{ matrix.arch }}
-
-      - name: Upload packaged artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-${{ matrix.platform }}-${{ matrix.arch }}
-          path: dist/release/${{ matrix.platform }}-${{ matrix.arch }}
+        package: ${{ fromJSON(needs.prepare.outputs.packages) }}
+    uses: ./.github/workflows/package.yml
+    with:
+      package: ${{ toJSON(matrix.package) }}
+    # GitHub hides a value passed as a secret in the log, a variable's too.
+    secrets:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || vars.APPLE_SIGNING_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID || vars.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || vars.APPLE_TEAM_ID }}
+      ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
+      ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
+      ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
+      ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
 
   draft:
     name: Sign and draft the GitHub release

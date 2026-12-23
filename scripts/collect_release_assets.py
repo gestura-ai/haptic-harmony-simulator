@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 
 # Go with every program. The release workflow writes the last two.
-NOTICES = [Path("LICENSE"), Path("THIRD_PARTY_NOTICES.txt"), Path("RUST_LIBRARY_NOTICES.html")]
+NOTICES = [Path("LICENSE"), Path("NOTICE"), Path("THIRD_PARTY_NOTICES.txt"), Path("RUST_LIBRARY_NOTICES.html")]
 
 
 def parse_args() -> argparse.Namespace:

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Haptic Harmony Simulator's canonical release pipeline lives in `.github/workflows/release.yml` and follows the same **validate first, publish last** pattern used across Gestura repos. Downstream package-manager publishing lives in `.github/workflows/package-managers.yml` and runs separately after a GitHub release is published.
+Haptic Harmony Simulator's canonical release pipeline lives in `.github/workflows/release.yml`, which builds each platform with `.github/workflows/package.yml`, and follows the same **validate first, publish last** pattern used across Gestura repos. Downstream package-manager publishing lives in `.github/workflows/package-managers.yml` and runs separately after a GitHub release is published.
 
 ## Triggers
 
@@ -42,8 +42,8 @@ The workflow fails immediately if:
    - writes the licence of every library that the program includes, and stops at a licence that `packaging/notices/about.toml` doesn't list
 4. **Package**
    - builds the Linux bundles and CLI archive
-   - builds and signs the macOS and Windows installers and CLI archives, each only when all of its signing secrets are set
-   - puts `LICENSE`, `THIRD_PARTY_NOTICES.txt` and `RUST_LIBRARY_NOTICES.html` in every package and archive
+   - builds and signs the macOS and Windows installers and CLI archives, each only on `main` and when all of its signing settings are there
+   - puts `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.txt` and `RUST_LIBRARY_NOTICES.html` in every package and archive
    - normalizes release asset names
 5. **Sign and draft the GitHub release**
    - generates a unified SHA256 manifest
@@ -81,10 +81,16 @@ The release workflow publishes normalized installer artifacts and companion CLI 
 - `APPLE_PASSWORD`
 - `APPLE_TEAM_ID`
 
+`APPLE_SIGNING_IDENTITY`, `APPLE_ID` and `APPLE_TEAM_ID` can be secrets or plain repository or organization variables. The build passes all three on as secrets, so its log hides them.
+
 ### Windows
 
-- `WINDOWS_CERTIFICATE`
-- `WINDOWS_CERTIFICATE_PASSWORD`
+- `ESIGNER_USERNAME`
+- `ESIGNER_PASSWORD`
+- `ESIGNER_CREDENTIAL_ID`
+- `ESIGNER_TOTP_SECRET`
+
+Windows installers are also only built when the run has **sign_windows** ticked, because each signature counts against the SSL.com plan. See [the Windows guide](../WINDOWS_CODE_SIGNING_SETUP.md).
 
 If a platform's secrets are incomplete, the release has no files for that platform: an unsigned installer is never built. The run's summary names the missing secrets.
 
@@ -120,7 +126,7 @@ If these are absent, `.github/workflows/package-managers.yml` skips the correspo
 ## Manual dry-run examples
 
 ```bash
-gh workflow run release.yml --ref main -f tag=v0.2.0
+gh workflow run release.yml --ref main -f tag=v0.2.0 -F sign_windows=true
 gh workflow run package-managers.yml -f tag=v0.1.0
 ```
 
