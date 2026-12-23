@@ -38,6 +38,10 @@ def command(jar, target, credential_id):
 def main():
     if len(sys.argv) != 2:
         sys.exit("Usage: sign_windows.py <file>")
+    # Tauri also asks for WiX's own files, which build the .msi and aren't in it.
+    if "/wix/x64/wix/" in sys.argv[1].replace("\\", "/"):
+        print(f"Not ours to sign: {sys.argv[1]}")
+        return
     env = dict(os.environ)
     env["JSIGN_STOREPASS"] = f"{env['ESIGNER_USERNAME']}|{env['ESIGNER_PASSWORD']}"
     env["JSIGN_KEYPASS"] = totp_secret(env["ESIGNER_TOTP_SECRET"])
