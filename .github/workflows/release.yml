@@ -277,7 +277,8 @@ jobs:
         working-directory: ui
 
       - name: Install Tauri CLI
-        run: npm install -g @tauri-apps/cli@v2
+        # The same minor version as the tauri crate, so a release is packed as tested.
+        run: npm install -g @tauri-apps/cli@2.11.5
 
       - name: Verify icon configuration
         run: ./scripts/verify-icons.sh
@@ -417,6 +418,9 @@ jobs:
             dpkg -c "$deb" | grep "/$file$"
             rpm -qlp "$rpm" | grep "/$file$"
           done
+          # The packages use the system's own libraries.
+          if dpkg -c "$deb" | grep '\.so'; then exit 1; fi
+          if rpm -qlp "$rpm" | grep '\.so'; then exit 1; fi
 
       - name: Collect release assets
         run: |
