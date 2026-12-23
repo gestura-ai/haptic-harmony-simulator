@@ -21,6 +21,10 @@ jobs:
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
+      homebrew: ${{ steps.publishers.outputs.homebrew }}
+      chocolatey: ${{ steps.publishers.outputs.chocolatey }}
+      winget: ${{ steps.publishers.outputs.winget }}
+      snapcraft: ${{ steps.publishers.outputs.snapcraft }}
     steps:
       - name: Resolve tag and version
         id: meta
@@ -34,10 +38,27 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
+      # A job-level `if` can't read `secrets`, so work out here which stores
+      # have credentials and let each publish job check that.
+      - name: Check which stores are set up
+        id: publishers
+        env:
+          HOMEBREW: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+          CHOCOLATEY: ${{ secrets.CHOCOLATEY_API_KEY != '' }}
+          WINGET: ${{ secrets.WINGET_TOKEN != '' }}
+          SNAPCRAFT: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS != '' }}
+        run: |
+          {
+            echo "homebrew=$HOMEBREW"
+            echo "chocolatey=$CHOCOLATEY"
+            echo "winget=$WINGET"
+            echo "snapcraft=$SNAPCRAFT"
+          } | tee -a "$GITHUB_OUTPUT"
+
   homebrew:
     name: Publish Homebrew formula
     needs: metadata
-    if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+    if: needs.metadata.outputs.homebrew == 'true'
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
@@ -58,7 +79,7 @@ jobs:
   chocolatey:
     name: Publish Chocolatey package
     needs: metadata
-    if: ${{ secrets.CHOCOLATEY_API_KEY != '' }}
+    if: needs.metadata.outputs.chocolatey == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -117,7 +138,7 @@ jobs:
   winget:
     name: Publish Winget manifest
     needs: metadata
-    if: ${{ secrets.WINGET_TOKEN != '' }}
+    if: needs.metadata.outputs.winget == 'true'
     runs-on: windows-latest
     steps:
       - name: Publish to Winget
@@ -131,7 +152,7 @@ jobs:
   snapcraft:
     name: Publish Snap package
     needs: metadata
-    if: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS != '' }}
+    if: needs.metadata.outputs.snapcraft == 'true'
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository

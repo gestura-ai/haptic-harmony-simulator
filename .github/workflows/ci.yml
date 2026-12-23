@@ -9,9 +9,12 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # The device-core feature (default) compiles the ring firmware's actual
-  # sources — every job building with default features needs this checkout.
-  GESTURA_FIRMWARE_DIR: ${{ github.workspace }}/haptic-basic-firmware
+
+# The ring firmware repository is private and this repository's logs are
+# public, so nothing here checks the firmware out. Every job builds without the
+# default `device-core` feature. The golden vectors and the embedded device
+# core are checked by the firmware repository's own CI, which checks this
+# repository out instead. Do not add a firmware token here.
 
 jobs:
   test:
@@ -31,15 +34,6 @@ jobs:
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
-
-    - name: Checkout firmware (device-core sources + conformance vectors)
-      uses: actions/checkout@v4
-      with:
-        repository: gestura-ai/haptic-basic-firmware
-        path: haptic-basic-firmware
-        # For a private firmware repo, add a FIRMWARE_REPO_TOKEN secret
-        # (fine-grained PAT with read access); falls back to the job token.
-        token: ${{ secrets.FIRMWARE_REPO_TOKEN != '' && secrets.FIRMWARE_REPO_TOKEN || github.token }}
 
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@master
@@ -119,35 +113,35 @@ jobs:
       if: matrix.rust == 'stable'
       run: |
         echo "Running clippy lints (GUI)..."
-        cargo clippy --all-targets --features tauri-gui -- -D warnings
+        cargo clippy --all-targets --no-default-features --features tauri-gui -- -D warnings
 
     - name: Run tests
       run: |
         echo "Running unit tests..."
         cargo test --verbose --no-default-features --features cli-only
 
-    - name: Run all-features tests (Linux)
+    - name: Run tests with every firmware-free feature (Linux)
       if: matrix.os == 'ubuntu-22.04' && matrix.rust == 'stable'
       run: |
-        echo "Running full all-features test matrix on Linux..."
-        cargo test --all-features --verbose
+        echo "Running tests with every firmware-free feature on Linux..."
+        cargo test --no-default-features --features cli-only,tauri-gui,linux-ble --verbose
 
     - name: Run tests with GUI features
       if: matrix.rust == 'stable'
       run: |
         echo "Running GUI feature tests..."
-        cargo test --features tauri-gui --verbose
+        cargo test --no-default-features --features tauri-gui --verbose
 
     - name: Build CLI version
       run: |
         echo "Building CLI version..."
-        cargo build --release --features cli-only
+        cargo build --release --no-default-features --features cli-only
 
-    - name: Run clippy (all features, Linux)
+    - name: Run clippy (every firmware-free feature, Linux)
       if: matrix.os == 'ubuntu-22.04' && matrix.rust == 'stable'
       run: |
-        echo "Running all-features clippy on Linux..."
-        cargo clippy --all-targets --all-features -- -D warnings
+        echo "Running clippy with every firmware-free feature on Linux..."
+        cargo clippy --all-targets --no-default-features --features cli-only,tauri-gui,linux-ble -- -D warnings
 
     - name: Build frontend
       if: matrix.rust == 'stable'
@@ -166,13 +160,13 @@ jobs:
       if: matrix.rust == 'stable'
       run: |
         echo "Building GUI version..."
-        cargo build --release --features tauri-gui
+        cargo build --release --no-default-features --features tauri-gui
 
     - name: Test Tauri build (macOS only)
       if: matrix.rust == 'stable' && matrix.os == 'macos-latest'
       run: |
         echo "Testing Tauri app bundle creation..."
-        tauri build --features tauri-gui
+        tauri build --features tauri-gui -- --no-default-features
 
         # Verify app bundle was created
         if find target -name "*.app" -type d | head -1 | grep -q ".app"; then
@@ -191,40 +185,6 @@ jobs:
           echo "❌ No app bundle created"
           exit 1
         fi
-
-  conformance:
-    name: Firmware Conformance (golden vectors)
-    runs-on: ubuntu-22.04
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-
-    - name: Checkout firmware
-      uses: actions/checkout@v4
-      with:
-        repository: gestura-ai/haptic-basic-firmware
-        path: haptic-basic-firmware
-        token: ${{ secrets.FIRMWARE_REPO_TOKEN != '' && secrets.FIRMWARE_REPO_TOKEN || github.token }}
-
-    - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@stable
-
-    - name: Install system dependencies
-      run: |
-        sudo apt-get update --fix-missing
-        sudo apt-get install -y --no-install-recommends \
-          build-essential libdbus-1-dev libudev-dev pkg-config python3
-
-    # 1. The firmware's own replay: C generator vs checked-in goldens.
-    - name: Run firmware conformance suite
-      run: |
-        chmod +x haptic-basic-firmware/conformance/run_conformance.sh
-        haptic-basic-firmware/conformance/run_conformance.sh
-
-    # 2. The embedded core: same goldens replayed through the simulator's
-    #    FFI layer — parity between sim and ring enforced, not assumed.
-    - name: Replay goldens through the embedded device core
-      run: cargo test --test device_core_conformance --no-default-features --features device-core -- --nocapture
 
   security:
     name: Security Audit
@@ -248,13 +208,6 @@ jobs:
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
-
-    - name: Checkout firmware (device-core sources)
-      uses: actions/checkout@v4
-      with:
-        repository: gestura-ai/haptic-basic-firmware
-        path: haptic-basic-firmware
-        token: ${{ secrets.FIRMWARE_REPO_TOKEN != '' && secrets.FIRMWARE_REPO_TOKEN || github.token }}
 
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@stable
@@ -300,7 +253,7 @@ jobs:
       run: cargo install cargo-tarpaulin
 
     - name: Generate code coverage
-      run: cargo tarpaulin --verbose --features tauri-gui --workspace --timeout 120 --out xml
+      run: cargo tarpaulin --verbose --no-default-features --features tauri-gui --workspace --timeout 120 --out xml
 
     - name: Upload coverage artifact
       uses: actions/upload-artifact@v4
@@ -314,13 +267,6 @@ jobs:
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
-
-    - name: Checkout firmware (device-core sources)
-      uses: actions/checkout@v4
-      with:
-        repository: gestura-ai/haptic-basic-firmware
-        path: haptic-basic-firmware
-        token: ${{ secrets.FIRMWARE_REPO_TOKEN != '' && secrets.FIRMWARE_REPO_TOKEN || github.token }}
 
     - name: Install Rust toolchain
       uses: dtolnay/rust-toolchain@stable
@@ -358,7 +304,7 @@ jobs:
           libsoup-3.0-dev
 
     - name: Generate docs (GUI features)
-      run: cargo doc --no-deps --features tauri-gui
+      run: cargo doc --no-deps --no-default-features --features tauri-gui
 
     - name: Install cargo-tarpaulin
       run: cargo install cargo-tarpaulin
