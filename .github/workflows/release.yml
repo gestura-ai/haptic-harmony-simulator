@@ -413,7 +413,7 @@ jobs:
           deb=$(find target -path '*/bundle/*' -name '*.deb' -type f)
           rpm=$(find target -path '*/bundle/*' -name '*.rpm' -type f)
           test -n "$deb" && test -n "$rpm"
-          for file in LICENSE THIRD_PARTY_NOTICES.txt RUST_LIBRARY_NOTICES.html; do
+          for file in LICENSE NOTICE THIRD_PARTY_NOTICES.txt RUST_LIBRARY_NOTICES.html; do
             dpkg -c "$deb" | grep "/$file$"
             rpm -qlp "$rpm" | grep "/$file$"
           done

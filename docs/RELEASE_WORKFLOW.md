@@ -43,7 +43,7 @@ The workflow fails immediately if:
 4. **Package**
    - builds the Linux bundles and CLI archive
    - builds and signs the macOS and Windows installers and CLI archives, each only when all of its signing secrets are set
-   - puts `LICENSE`, `THIRD_PARTY_NOTICES.txt` and `RUST_LIBRARY_NOTICES.html` in every package and archive
+   - puts `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.txt` and `RUST_LIBRARY_NOTICES.html` in every package and archive
    - normalizes release asset names
 5. **Sign and draft the GitHub release**
    - generates a unified SHA256 manifest

@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The settings and haptic test cases shared with the ring firmware run against the simulated ring as well.
 
 ### Changed
+- The license is now Apache 2.0, in place of the Gestura Prosperity Software License 1.1. The Flatpak metadata, the UI package and the contributing guide said MIT and now match.
 - Every package and archive carries the licences of the libraries in it. The Linux packages are the `.deb` and the `.rpm`; there is no AppImage.
 - Haptics play for any bonded host, as on the ring. They used to need `enrolled`, which nothing outside a test could reach, so every haptic was refused. `--strict` keeps the old rule.
 - The wire types come from `gestura-protocol` instead of a copy that had fallen behind.
