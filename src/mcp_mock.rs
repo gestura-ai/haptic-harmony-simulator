@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
-use crate::protocol::{ProtocolEnvelope, SimulatorEvent};
+use crate::protocol::{DeviceEvent, ProtocolEnvelope};
 use crate::transport_adapters::McpProtocolAdapter;
 
 /// MCP message types
@@ -201,10 +201,7 @@ impl McpMockServer {
     }
 
     /// Project a shared simulator event through the MCP notification surface.
-    pub async fn send_protocol_event(
-        &self,
-        event: &ProtocolEnvelope<SimulatorEvent>,
-    ) -> Result<()> {
+    pub async fn send_protocol_event(&self, event: &ProtocolEnvelope<DeviceEvent>) -> Result<()> {
         let adapter = McpProtocolAdapter;
         self.send_message(adapter.project_event(event)?).await
     }

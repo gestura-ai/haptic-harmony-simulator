@@ -1,523 +1,364 @@
-//! Gestura Ring Simulation Kit
-//!
-//! A standalone Rust application that emulates the Haptic Harmony Ring's behavior
-//! for developer testing and solution creation.
+//! Runs a simulated Gestura device: in a window, in the terminal, or headless
+//! for other programs to connect to.
 
-mod connectivity;
-// The bin compiles its own module tree; it uses a subset of the device-core
-// API (the lib exports all of it), so silence dead-code for this copy only.
-#[cfg(feature = "device-core")]
-#[allow(dead_code)]
-mod device_core;
-mod emulator;
-mod feedback;
-mod mcp_mock;
-mod protocol;
-mod ring_specs;
-mod transport_adapters;
-mod trust;
-mod ui;
+use std::path::PathBuf;
 
-#[cfg(feature = "tauri-gui")]
-mod tauri_app;
+use anyhow::{Context, Result, bail};
+use clap::{Parser, ValueEnum};
+use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::terminal;
+use futures_util::StreamExt;
+use gestura_device::{Gesture, ProfileRegistry};
+use haptic_harmony_simulation::device::control::{DeviceSource, Request, Simulator};
+use haptic_harmony_simulation::device::power::Charger;
+use haptic_harmony_simulation::device::{Pairing, Policy, SimEvent, server};
+use tokio::sync::broadcast::error::RecvError;
 
-use anyhow::Result;
-use clap::Parser;
-#[cfg(feature = "cli-only")]
-use crossterm::{
-    event::{self, Event, KeyCode, KeyEvent, KeyEventKind},
-    terminal::{disable_raw_mode, enable_raw_mode},
-};
-#[cfg(feature = "cli-only")]
-use std::time::Duration;
-
-use tokio::sync::mpsc;
-use tracing::{error, info};
-
-use crate::connectivity::*;
-use crate::emulator::*;
-use crate::feedback::*;
-use crate::mcp_mock::*;
-use crate::ui::*;
-
-/// Command line arguments
+/// Simulates Gestura hardware, from a device file.
 #[derive(Parser, Debug)]
-#[command(name = "gestura-ring-sim")]
-#[command(about = "Gestura Ring Simulation Kit - Emulate Haptic Harmony Ring behavior")]
-#[command(version = "0.1.0")]
+#[command(name = "gestura-ring-sim", version)]
 struct Args {
-    /// Configuration file path
-    #[arg(short, long)]
-    config: Option<String>,
+    /// Device file, or a built-in device (see --list-devices)
+    #[arg(short, long, default_value = "b1", visible_alias = "ring-type")]
+    device: String,
 
-    /// Verbose logging
+    /// File with details kept out of the device file. Can be repeated
+    #[arg(long, value_name = "FILE")]
+    overlay: Vec<PathBuf>,
+
+    /// Pick one of the device's options. Can be repeated
+    #[arg(long, value_name = "OPTION=CHOICE", value_parser = option_and_choice)]
+    set: Vec<(String, String)>,
+
+    /// Print the built-in devices and stop
+    #[arg(long)]
+    list_devices: bool,
+
+    /// How to drive it
+    #[arg(short, long, value_enum, default_value_t = Mode::default())]
+    mode: Mode,
+
+    /// Let programs on this computer connect on this port (0 picks one)
+    #[arg(long, value_name = "PORT")]
+    serve: Option<u16>,
+
+    /// Don't advertise over Bluetooth
+    #[arg(long)]
+    no_bluetooth: bool,
+
+    /// Wait for the pair key instead of pairing when a host needs it
+    #[arg(long)]
+    manual_pairing: bool,
+
+    /// Refuse haptics until the host is enrolled too, which no real device
+    /// does. For testing how a host takes a refusal
+    #[arg(long)]
+    strict: bool,
+
+    /// Use the built-in gesture code even where the ring firmware's own is
+    /// compiled in
+    #[arg(long)]
+    generic_engine: bool,
+
+    /// Log more
     #[arg(short, long)]
     verbose: bool,
-
-    /// Interface mode (gui, cli)
-    #[arg(short, long, default_value = "gui")]
-    mode: String,
-
-    /// Host for gestura.app connection
-    #[arg(long, default_value = "localhost")]
-    host: String,
-
-    /// Port for gestura.app connection
-    #[arg(long, default_value = "8080")]
-    port: u16,
-
-    /// Ring type to simulate (b1, a1, p1)
-    #[arg(long, default_value = "b1")]
-    ring_type: String,
 }
 
-/// Main application configuration
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-#[derive(Default)]
-struct AppConfig {
-    pub gesture_config: GestureConfig,
-    pub haptic_config: HapticConfig,
-    pub mcp_config: McpConfig,
-    pub feedback_config: FeedbackConfig,
-    pub ui_config: UiConfig,
-    pub connection_config: ConnectionConfig,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Mode {
+    /// A window (needs a build with the tauri-gui feature)
+    Gui,
+    /// Keys in this terminal
+    Cli,
+    /// No controls here: only --serve and Bluetooth
+    Headless,
 }
 
-/// Main simulation application
-#[allow(dead_code)]
-struct SimulationApp {
-    config: AppConfig,
-    feedback_loop: FeedbackLoop,
-    connection_manager: ConnectionManager,
-    ble_peripheral: Option<BlePeripheral>,
-    gesture_tx: Option<mpsc::UnboundedSender<GestureEvent>>,
-    gesture_rx: Option<mpsc::UnboundedReceiver<GestureEvent>>,
-    is_running: bool,
-    /// Direction the next `s` keypress slides in; `s` cycles Up → Right →
-    /// Down → Left so every slide direction (and therefore both device-truth
-    /// swipes, which are the horizontal slides) is reachable from the CLI.
-    next_slide: std::sync::atomic::AtomicU8,
+#[allow(clippy::derivable_impls)] // Depends on the build.
+impl Default for Mode {
+    fn default() -> Self {
+        if cfg!(feature = "tauri-gui") {
+            Self::Gui
+        } else {
+            Self::Cli
+        }
+    }
 }
 
-impl SimulationApp {
-    /// Create new simulation application
-    #[allow(dead_code)]
-    fn new(config: AppConfig) -> Self {
-        let feedback_loop = FeedbackLoop::new(config.feedback_config.clone());
-        let connection_manager = ConnectionManager::new(config.connection_config.clone());
-
-        // Create gesture channel
-        let (gesture_tx, gesture_rx) = mpsc::unbounded_channel();
-
-        Self {
-            config,
-            feedback_loop,
-            connection_manager,
-            ble_peripheral: None,
-            gesture_tx: Some(gesture_tx),
-            gesture_rx: Some(gesture_rx),
-            is_running: false,
-            next_slide: std::sync::atomic::AtomicU8::new(0),
-        }
-    }
-
-    /// Start the simulation
-    #[allow(dead_code)]
-    async fn start(&mut self) -> Result<()> {
-        if self.is_running {
-            return Ok(());
-        }
-
-        info!("Starting Gestura Simulation Kit...");
-
-        // Start feedback loop
-        self.feedback_loop.start().await?;
-        info!("Feedback loop started");
-
-        // Initialize connections
-        self.connection_manager.init_socket().await?;
-        info!("Connection manager initialized");
-
-        // Initialize and start BLE peripheral
-        let mut ble_peripheral = BlePeripheral::new(self.config.connection_config.clone())?;
-
-        // Connect gesture channel to BLE peripheral
-        if let Some(gesture_rx) = self.gesture_rx.take() {
-            ble_peripheral.set_gesture_receiver(gesture_rx);
-        }
-
-        ble_peripheral.start_advertising().await?;
-        self.ble_peripheral = Some(ble_peripheral);
-        info!("🔵 BLE peripheral started - now discoverable by gestura.app");
-
-        self.is_running = true;
-        info!("Simulation kit is now running");
-
-        Ok(())
-    }
-
-    /// Stop the simulation
-    #[cfg(feature = "cli-only")]
-    async fn stop(&mut self) -> Result<()> {
-        if !self.is_running {
-            return Ok(());
-        }
-
-        info!("Stopping Gestura Ring Simulation Kit...");
-
-        // Stop all components
-        if let Some(ref mut ble_peripheral) = self.ble_peripheral {
-            ble_peripheral.stop_advertising().await?;
-            info!("BLE peripheral stopped");
-        }
-        self.feedback_loop.stop().await?;
-        self.connection_manager.disconnect().await?;
-
-        self.is_running = false;
-
-        // Disable raw mode
-        disable_raw_mode()?;
-
-        info!("Simulation kit stopped");
-
-        Ok(())
-    }
-
-    /// Handle keyboard input and generate gesture events
-    #[cfg(feature = "cli-only")]
-    async fn handle_key_input(&self, key_event: KeyEvent) -> Result<bool> {
-        let gesture_type = match key_event.code {
-            KeyCode::Enter => {
-                info!("⌨️ Key pressed: Enter → Tap gesture");
-                Some(GestureType::Tap)
-            }
-            KeyCode::Char(' ') => {
-                info!("⌨️ Key pressed: Space → Hold gesture");
-                Some(GestureType::Hold {
-                    duration: Duration::from_millis(500),
-                })
-            }
-            KeyCode::Char('t') | KeyCode::Char('T') => {
-                info!("⌨️ Key pressed: T → Tilt gesture");
-                Some(GestureType::Tilt { angle: 45.0 })
-            }
-            KeyCode::Char('s') | KeyCode::Char('S') => {
-                let idx = self
-                    .next_slide
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let direction = match idx % 4 {
-                    0 => SlideDirection::Up,
-                    1 => SlideDirection::Right,
-                    2 => SlideDirection::Down,
-                    _ => SlideDirection::Left,
-                };
-                info!("⌨️ Key pressed: S → Slide gesture ({direction:?})");
-                Some(GestureType::Slide { direction })
-            }
-            // Device-truth kinds the ring actually emits: horizontal swipes
-            // (the Left/Right slides) and bezel rotation.
-            KeyCode::Left => {
-                info!("⌨️ Key pressed: ← → Swipe left");
-                Some(GestureType::Slide {
-                    direction: SlideDirection::Left,
-                })
-            }
-            KeyCode::Right => {
-                info!("⌨️ Key pressed: → → Swipe right");
-                Some(GestureType::Slide {
-                    direction: SlideDirection::Right,
-                })
-            }
-            KeyCode::Up | KeyCode::Char('r') => {
-                info!("⌨️ Key pressed: ↑/r → Rotate clockwise");
-                Some(GestureType::Rotate {
-                    direction: RotateDirection::Cw,
-                })
-            }
-            KeyCode::Down | KeyCode::Char('R') => {
-                info!("⌨️ Key pressed: ↓/R → Rotate counter-clockwise");
-                Some(GestureType::Rotate {
-                    direction: RotateDirection::Ccw,
-                })
-            }
-            KeyCode::Char('d') | KeyCode::Char('D') => {
-                info!("⌨️ Key pressed: D → Double Tap gesture");
-                Some(GestureType::DoubleTap)
-            }
-            KeyCode::Char('h') | KeyCode::Char('H') => {
-                info!("⌨️ Key pressed: H → Simulate haptic command");
-                // Simulate receiving a haptic command from gestura.app
-                if let Some(ref ble_peripheral) = self.ble_peripheral {
-                    let _ = ble_peripheral
-                        .simulate_haptic_command("notify", 0.8, 300)
-                        .await;
-                }
-                None // No gesture to send
-            }
-            KeyCode::Char('b') | KeyCode::Char('B') => {
-                info!("⌨️ Key pressed: B → Simulate buzz haptic");
-                if let Some(ref ble_peripheral) = self.ble_peripheral {
-                    let _ = ble_peripheral
-                        .simulate_haptic_command("buzz", 1.0, 500)
-                        .await;
-                }
-                None
-            }
-            KeyCode::Char('p') | KeyCode::Char('P') => {
-                info!("⌨️ Key pressed: P → Simulate pulse haptic");
-                if let Some(ref ble_peripheral) = self.ble_peripheral {
-                    let _ = ble_peripheral
-                        .simulate_haptic_command("pulse", 0.6, 800)
-                        .await;
-                }
-                None
-            }
-            KeyCode::Char('c') | KeyCode::Char('C') => {
-                info!("⌨️ Key pressed: C → Toggle charging");
-                if let Some(ref ble_peripheral) = self.ble_peripheral {
-                    let _ = ble_peripheral.toggle_charging().await;
-                }
-                None
-            }
-            KeyCode::Char('1') => {
-                info!("⌨️ Key pressed: 1 → Set battery to 10%");
-                if let Some(ref ble_peripheral) = self.ble_peripheral {
-                    let _ = ble_peripheral.set_battery_level(10).await;
-                }
-                None
-            }
-            KeyCode::Char('2') => {
-                info!("⌨️ Key pressed: 2 → Set battery to 50%");
-                if let Some(ref ble_peripheral) = self.ble_peripheral {
-                    let _ = ble_peripheral.set_battery_level(50).await;
-                }
-                None
-            }
-            KeyCode::Char('3') => {
-                info!("⌨️ Key pressed: 3 → Set battery to 90%");
-                if let Some(ref ble_peripheral) = self.ble_peripheral {
-                    let _ = ble_peripheral.set_battery_level(90).await;
-                }
-                None
-            }
-            KeyCode::Char('i') | KeyCode::Char('I') => {
-                info!("⌨️ Key pressed: I → Battery info");
-                if let Some(ref ble_peripheral) = self.ble_peripheral {
-                    let status = ble_peripheral.get_battery_status().await;
-                    info!("🔋 Battery Status:");
-                    info!("   Level: {}%", status.level);
-                    info!(
-                        "   Charging: {}",
-                        if status.is_charging { "Yes" } else { "No" }
-                    );
-                    info!("   Voltage: {:.2}V", status.voltage);
-                    info!("   Temperature: {:.1}°C", status.temperature);
-                    info!("   Health: {}", status.health);
-                    if let Some(time) = status.time_remaining {
-                        info!("   Time remaining: {} minutes", time);
-                    }
-                }
-                None
-            }
-            KeyCode::Char('q') | KeyCode::Char('Q') => {
-                info!("⌨️ Q pressed - exiting...");
-                return Ok(true); // Exit requested
-            }
-            KeyCode::Esc => {
-                info!("⌨️ Escape pressed - exiting...");
-                return Ok(true); // Exit requested
-            }
-            _ => {
-                // Ignore other keys
-                None
-            }
-        };
-
-        // Send gesture event if recognized
-        if let Some(gesture) = gesture_type {
-            let gesture_event = GestureEvent {
-                gesture_type: gesture,
-                timestamp: tokio::time::Instant::now(),
-                confidence: 0.95, // High confidence for keyboard input
-            };
-
-            if let Some(ref gesture_tx) = self.gesture_tx {
-                if let Err(e) = gesture_tx.send(gesture_event) {
-                    error!("Failed to send gesture event: {}", e);
-                } else {
-                    info!("✋ Gesture event sent to BLE peripheral");
-                }
-            }
-        }
-
-        Ok(false) // Continue running
-    }
-
-    /// Start BLE peripheral for GUI mode
-    #[cfg(feature = "tauri-gui")]
-    async fn start_ble_peripheral(&mut self) -> Result<()> {
-        self.start().await
-    }
-
-    /// Run the main simulation loop
-    #[cfg(feature = "cli-only")]
-    async fn run(&mut self) -> Result<()> {
-        self.start().await?;
-
-        info!("🎮 Simulation loop started. Press Ctrl+C to exit.");
-        info!("🔵 BLE Status: Advertising as 'Haptic Harmony Ring Simulator'");
-        info!("📱 gestura.app can now discover and connect to this simulator");
-        info!("");
-        info!("Available gestures:");
-        info!("  Enter - Tap");
-        info!("  Space - Hold");
-        info!("  d - Double Tap");
-        info!("  ← / → - Swipe left / right (device-truth)");
-        info!("  ↑ or r / ↓ or R - Rotate cw / ccw (device-truth)");
-        info!("  s - Slide (cycles Up → Right → Down → Left)");
-        info!("  t - Tilt (simulator-only)");
-        info!("");
-        info!("Haptic command simulation:");
-        info!("  h - Notify haptic");
-        info!("  b - Buzz haptic");
-        info!("  p - Pulse haptic");
-        info!("");
-        info!("Battery simulation:");
-        info!("  c - Toggle charging");
-        info!("  1 - Set battery to 10%");
-        info!("  2 - Set battery to 50%");
-        info!("  3 - Set battery to 90%");
-        info!("  i - Battery info");
-
-        // Enable raw mode for keyboard input
-        enable_raw_mode()?;
-
-        // Main event loop
-        loop {
-            // Handle keyboard input
-            if event::poll(Duration::from_millis(1))?
-                && let Event::Key(key_event) = event::read()?
-                && key_event.kind == KeyEventKind::Press
-                && self.handle_key_input(key_event).await?
-            {
-                break; // Exit requested
-            }
-
-            // Process feedback events
-            if let Some(_event) = self.feedback_loop.process_next_event().await? {
-                // Event processed
-            }
-
-            // Small delay to prevent busy waiting
-            tokio::time::sleep(Duration::from_millis(1)).await;
-
-            // Check for shutdown signal (simplified for now)
-            // In a real implementation, this would handle Ctrl+C properly
-        }
-
-        self.stop().await?;
-        Ok(())
-    }
+fn option_and_choice(text: &str) -> Result<(String, String), String> {
+    text.split_once('=')
+        .map(|(option, choice)| (option.into(), choice.into()))
+        .ok_or_else(|| "expected option=choice".into())
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
-
-    // Initialize logging
-    let subscriber = tracing_subscriber::fmt()
+    tracing_subscriber::fmt()
         .with_max_level(if args.verbose {
             tracing::Level::DEBUG
         } else {
             tracing::Level::INFO
         })
-        .finish();
+        .with_writer(std::io::stderr)
+        .init();
 
-    tracing::subscriber::set_global_default(subscriber)?;
-
-    info!("Gestura Ring Simulation Kit v0.1.0");
-    info!("Emulating Haptic Harmony Ring behavior");
-
-    // Create application configuration
-    let mut config = AppConfig::default();
-    config.connection_config.host = args.host;
-    config.connection_config.port = args.port;
-    config.feedback_config.verbose_logging = args.verbose;
-
-    // Choose interface mode
-    match args.mode.as_str() {
-        #[cfg(feature = "tauri-gui")]
-        "gui" => {
-            info!("🖥️ Starting Tauri GUI mode");
-            run_gui_mode(config).await?;
+    if args.list_devices {
+        for profile in ProfileRegistry::builtin().iter() {
+            let note = if profile.example { " (made up)" } else { "" };
+            println!("{}  {}{note}", profile.id, profile.name);
         }
-        #[cfg(not(feature = "tauri-gui"))]
-        "gui" => {
-            error!("GUI mode not available. Compile with --features tauri-gui");
-            std::process::exit(1);
-        }
-        "cli" => {
-            info!("💻 Starting CLI mode");
-            run_cli_mode(config).await?;
-        }
-        _ => {
-            error!("Unknown interface mode: {}. Use 'gui' or 'cli'", args.mode);
-            std::process::exit(1);
+        return Ok(());
+    }
+
+    let mut source = DeviceSource::open(&args.device, &args.overlay)?;
+    source.options = args.set.into_iter().collect();
+    source.generic_engine = args.generic_engine;
+    if args.manual_pairing {
+        source.pairing = Pairing::Manual;
+    }
+    if args.strict {
+        source.policy = Policy::Enrolled;
+    }
+    let simulator =
+        Simulator::start(source).with_context(|| format!("can't simulate \"{}\"", args.device))?;
+    simulator.host.with(|device| {
+        tracing::info!(
+            "Simulating {} with the {} gesture code",
+            device.profile().name,
+            device.engine_name()
+        );
+    });
+
+    if let Some(port) = args.serve {
+        let (ready, address) = tokio::sync::oneshot::channel();
+        let served = tokio::spawn(server::serve(simulator.clone(), port, |address| {
+            let _ = ready.send(address);
+        }));
+        match address.await {
+            Ok(address) => tracing::info!(
+                "Open http://{address} for the window, ws://{address}/link to connect"
+            ),
+            // Gone without an address: it failed to start, and says why.
+            Err(_) => return served.await?,
         }
     }
 
-    Ok(())
+    let radio = !args.no_bluetooth && start_bluetooth(&simulator).await;
+    match args.mode {
+        Mode::Gui => run_window(simulator),
+        Mode::Cli => run_keys(&simulator).await,
+        Mode::Headless if args.serve.is_none() && !radio => {
+            bail!("nothing could connect: add --serve, or Bluetooth")
+        }
+        Mode::Headless => run_headless(&simulator).await,
+    }
+}
+
+/// Whether the device is on the air.
+#[cfg(feature = "native-ble")]
+async fn start_bluetooth(simulator: &Simulator) -> bool {
+    match haptic_harmony_simulation::device::native::advertise(simulator.host.clone()).await {
+        Ok(name) => {
+            tracing::info!("Advertising over Bluetooth as \"{name}\"");
+            true
+        }
+        Err(e) => {
+            tracing::warn!("No Bluetooth: {e:#}");
+            false
+        }
+    }
+}
+
+#[cfg(not(feature = "native-ble"))]
+async fn start_bluetooth(_: &Simulator) -> bool {
+    tracing::info!(
+        "Built without Bluetooth (add the native-ble feature); --serve works without it"
+    );
+    false
 }
 
 #[cfg(feature = "tauri-gui")]
-async fn run_gui_mode(config: AppConfig) -> Result<()> {
-    // Create and start the simulation application backend
-    let mut app = SimulationApp::new(config);
-
-    // Start BLE peripheral
-    app.start_ble_peripheral().await?;
-
-    // Get BLE peripheral for Tauri integration
-    if let Some(ble_peripheral) = app.ble_peripheral.as_ref() {
-        // Start Tauri application
-        tauri_app::setup_tauri_app(ble_peripheral).await?;
-    } else {
-        error!("Failed to start BLE peripheral for GUI mode");
-        return Err(anyhow::anyhow!("BLE peripheral not available"));
-    }
-
-    Ok(())
+fn run_window(simulator: Simulator) -> Result<()> {
+    haptic_harmony_simulation::window::run(simulator)
 }
 
 #[cfg(not(feature = "tauri-gui"))]
-#[allow(dead_code)]
-async fn run_gui_mode(_config: AppConfig) -> Result<()> {
-    error!("GUI mode not available. Compile with --features tauri-gui");
-    Err(anyhow::anyhow!("GUI mode not available"))
+fn run_window(_: Simulator) -> Result<()> {
+    bail!("this build has no window. Build with --features tauri-gui, or use --serve and a browser")
 }
 
-#[cfg(feature = "cli-only")]
-async fn run_cli_mode(config: AppConfig) -> Result<()> {
-    // Create and run simulation
-    let mut app = SimulationApp::new(config);
-
-    match app.run().await {
-        Ok(()) => {
-            info!("Simulation completed successfully");
-        }
-        Err(e) => {
-            error!("Simulation failed: {}", e);
-            app.stop().await?;
-            return Err(e);
+async fn run_headless(simulator: &Simulator) -> Result<()> {
+    let mut events = simulator.host.events();
+    loop {
+        tokio::select! {
+            event = events.recv() => match event {
+                Ok(event) => println!("{}", serde_json::to_string(&event)?),
+                Err(RecvError::Lagged(missed)) => tracing::warn!("{missed} events not shown"),
+                Err(RecvError::Closed) => return Ok(()),
+            },
+            _ = tokio::signal::ctrl_c() => return Ok(()),
         }
     }
-
-    Ok(())
 }
 
-#[cfg(not(feature = "cli-only"))]
-async fn run_cli_mode(_config: AppConfig) -> Result<()> {
-    error!("CLI mode not available. Compile with --features cli-only");
-    Err(anyhow::anyhow!("CLI mode not available"))
+/// Puts the terminal back however the program ends.
+struct RawTerminal;
+
+impl RawTerminal {
+    fn enter() -> Result<Self> {
+        terminal::enable_raw_mode().context("this needs a terminal; try --mode headless")?;
+        Ok(Self)
+    }
+}
+
+impl Drop for RawTerminal {
+    fn drop(&mut self) {
+        let _ = terminal::disable_raw_mode();
+    }
+}
+
+const KEYS: [(char, Gesture); 7] = [
+    ('t', Gesture::Tap),
+    ('d', Gesture::DoubleTap),
+    ('h', Gesture::Hold),
+    ('l', Gesture::SwipeLeft),
+    ('r', Gesture::SwipeRight),
+    ('+', Gesture::RotateCw),
+    ('-', Gesture::RotateCcw),
+];
+
+async fn run_keys(simulator: &Simulator) -> Result<()> {
+    let gestures = simulator.host.with(|d| d.profile().gestures.clone());
+    println!("Gestures");
+    for (key, gesture) in KEYS.iter().filter(|(_, g)| gestures.contains(g)) {
+        println!("  {key}  {}", gesture.label().replace('_', " "));
+    }
+    println!("Device");
+    println!("  1-9, 0  battery at 10 to 90, 100 percent");
+    println!("  c  charger: on, not lined up, off");
+    println!("  p  pair the connected hosts");
+    println!("  i  status");
+    println!("  q  quit");
+
+    let _raw = RawTerminal::enter()?;
+    let mut keys = EventStream::new();
+    let mut events = simulator.host.events();
+    loop {
+        tokio::select! {
+            key = keys.next() => match key {
+                Some(Ok(Event::Key(key))) if key.kind == KeyEventKind::Press => {
+                    match request_for(key, simulator) {
+                        Key::Quit => return Ok(()),
+                        Key::Send(request) => {
+                            let show = request == Request::Status;
+                            match simulator.handle(request) {
+                                Ok(answer) if show => print!("{}\r\n", describe(&answer)),
+                                Ok(_) => {}
+                                Err(e) => print!("{e:#}\r\n"),
+                            }
+                        }
+                        Key::Nothing => {}
+                    }
+                }
+                Some(Ok(_)) => {}
+                Some(Err(e)) => return Err(e.into()),
+                None => return Ok(()),
+            },
+            event = events.recv() => match event {
+                Ok(event) => print!("{}\r\n", say(&event)),
+                Err(RecvError::Lagged(missed)) => print!("({missed} events not shown)\r\n"),
+                Err(RecvError::Closed) => return Ok(()),
+            },
+        }
+    }
+}
+
+enum Key {
+    Quit,
+    Send(Request),
+    Nothing,
+}
+
+fn request_for(key: KeyEvent, simulator: &Simulator) -> Key {
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    let gesture = |g: Gesture| {
+        Key::Send(Request::Gesture {
+            gesture: g.label().into(),
+        })
+    };
+    match key.code {
+        KeyCode::Esc => Key::Quit,
+        KeyCode::Char('c') if control => Key::Quit,
+        KeyCode::Enter => gesture(Gesture::Tap),
+        KeyCode::Char(' ') => gesture(Gesture::Hold),
+        KeyCode::Left => gesture(Gesture::SwipeLeft),
+        KeyCode::Right => gesture(Gesture::SwipeRight),
+        KeyCode::Up => gesture(Gesture::RotateCw),
+        KeyCode::Down => gesture(Gesture::RotateCcw),
+        KeyCode::Char('q') => Key::Quit,
+        KeyCode::Char('i') => Key::Send(Request::Status),
+        KeyCode::Char('p') => Key::Send(Request::Pair),
+        KeyCode::Char('c') => Key::Send(Request::Charger {
+            state: match simulator.status().charger {
+                Charger::Off => Charger::On,
+                Charger::On => Charger::Misaligned,
+                Charger::Misaligned => Charger::Off,
+            },
+        }),
+        KeyCode::Char('0') => Key::Send(Request::Battery { percent: 100.0 }),
+        KeyCode::Char(c @ '1'..='9') => Key::Send(Request::Battery {
+            percent: f32::from(c as u8 - b'0') * 10.0,
+        }),
+        KeyCode::Char(c) => KEYS
+            .iter()
+            .find(|(k, _)| *k == c)
+            .map_or(Key::Nothing, |(_, g)| gesture(*g)),
+        _ => Key::Nothing,
+    }
+}
+
+fn describe(status: &serde_json::Value) -> String {
+    status
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(key, value)| format!("  {}: {value}", key.replace('_', " ")))
+        .collect::<Vec<_>>()
+        .join("\r\n")
+}
+
+fn say(event: &SimEvent) -> String {
+    match event {
+        SimEvent::Gesture {
+            gesture, sent_to, ..
+        } => format!("{} (sent to {sent_to})", gesture.replace('_', " ")),
+        SimEvent::RemoteKey { key } => format!("  as a remote: {}", key.replace('_', " ")),
+        SimEvent::Haptic {
+            pattern,
+            duration_ms,
+            reduced,
+        } => format!(
+            "buzz: {pattern:?}, {duration_ms} ms{}",
+            if *reduced {
+                ", weaker to save the battery"
+            } else {
+                ""
+            }
+        ),
+        SimEvent::HapticRefused { reason } => format!("buzz refused: {reason}"),
+        SimEvent::TouchIgnored { control } => {
+            format!("{control}: touch ignored while buzzing")
+        }
+        SimEvent::Connected { central } => format!("host {central} connected"),
+        SimEvent::Disconnected { central } => format!("host {central} disconnected"),
+        SimEvent::Bonded { central } => format!("host {central} paired"),
+        SimEvent::Settings { .. } => "settings changed by the host".into(),
+        SimEvent::TooBig { bytes, limit } => {
+            format!("not sent: {bytes} bytes, and the connection takes {limit}")
+        }
+        SimEvent::PoweredOff => "battery empty: off".into(),
+        SimEvent::PoweredOn => "on".into(),
+    }
 }

@@ -127,7 +127,7 @@ RUN useradd -r -s /bin/false appuser
 
 # Copy binary and frontend
 COPY --from=rust-builder /app/target/release/haptic-harmony-simulation /usr/local/bin/
-COPY --from=frontend-builder /app/ui/dist/ /app/ui/dist/
+COPY --from=frontend-builder /app/ui/src/ /app/ui/src/
 
 # Set ownership
 RUN chown -R appuser:appuser /app /usr/local/bin/haptic-harmony-simulation

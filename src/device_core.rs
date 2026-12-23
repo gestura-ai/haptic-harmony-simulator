@@ -192,6 +192,41 @@ impl DeviceCore {
         unsafe { ffi::gdc_hid_enabled() != 0 }
     }
 
+    /// Forgets every touch and movement so far, as a restart would. Message
+    /// and gesture numbers carry on.
+    pub fn restart(&self) {
+        let mut now = self.state.lock().unwrap();
+        *now = 0;
+        unsafe {
+            ffi::gdc_set_time_ms(0);
+            ffi::gdc_init(Some(trampoline), std::ptr::null_mut());
+        }
+        PENDING.lock().unwrap().clear();
+    }
+
+    /// Feeds one motion reading and returns the envelopes it caused.
+    pub fn feed_motion(&self, now_ms: i64, accel_mg: [i32; 3], gyro_mdps: [i32; 3]) -> Vec<String> {
+        let mut now = self.state.lock().unwrap();
+        *now = now_ms;
+        let ([ax, ay, az], [gx, gy, gz]) = (accel_mg, gyro_mdps);
+        unsafe {
+            ffi::gdc_set_time_ms(now_ms);
+            ffi::gdc_feed_imu(ax, ay, az, gx, gy, gz);
+        }
+        std::mem::take(&mut *PENDING.lock().unwrap())
+    }
+
+    /// Feeds one touch report and returns the envelopes it caused.
+    pub fn feed_touch(&self, now_ms: i64, touched: bool, position: u16, code: i32) -> Vec<String> {
+        let mut now = self.state.lock().unwrap();
+        *now = now_ms;
+        unsafe {
+            ffi::gdc_set_time_ms(now_ms);
+            ffi::gdc_feed_touch(touched.into(), position, code);
+        }
+        std::mem::take(&mut *PENDING.lock().unwrap())
+    }
+
     /// Decodes a haptic command with the device's own parser; the returned
     /// ack is byte-exact with what the ring notifies.
     pub fn decode_haptic(&self, buf: &[u8]) -> HapticDecode {

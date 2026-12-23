@@ -1,38 +1,35 @@
-//! # Haptic Harmony Simulation Library
+//! Simulated Gestura hardware.
 //!
-//! A comprehensive Rust library for simulating haptic feedback rings with BLE peripheral emulation,
-//! gesture recognition, and real-time feedback systems.
+//! [`device`] holds the simulator itself: any device described by a
+//! `*.device.json` file, with its sensors, battery and haptics, reachable the
+//! same way as the real thing.
 //!
-//! ## Features
-//!
-//! - **BLE Peripheral Simulation** - Complete Bluetooth Low Energy GATT server
-//! - **Gesture Emulation** - Tap, slide, tilt, and custom gesture recognition
-//! - **Haptic Feedback** - Pattern generation and real-time feedback
-//! - **MCP Integration** - Model Context Protocol support
-//! - **GUI/CLI Interfaces** - Both graphical and command-line interfaces
-//! - **Real-time Monitoring** - Performance metrics and system status
-//!
-//! ## Quick Start
-//!
-//! ```rust
-//! use haptic_harmony_simulation::*;
-//! use haptic_harmony_simulation::feedback::*;
-//! use haptic_harmony_simulation::emulator::*;
-//!
-//! #[tokio::main]
-//! async fn main() -> anyhow::Result<()> {
-//!     // Create feedback loop configuration
-//!     let config = FeedbackConfig::default();
-//!
-//!     // Start the feedback loop
-//!     let mut feedback_loop = FeedbackLoop::new(config);
-//!     feedback_loop.start().await?;
-//!
-//!     Ok(())
-//! }
 //! ```
+//! use gestura_device::{DeviceSession, Gesture, ProfileRegistry};
+//! use haptic_harmony_simulation::device::control::{DeviceSource, Simulator};
+//! use std::sync::Arc;
+//!
+//! # #[tokio::main]
+//! # async fn main() -> anyhow::Result<()> {
+//! let simulator = Simulator::start(DeviceSource::open("b1", &[])?)?;
+//! let link = Arc::new(simulator.host.link()?);
+//! let session = DeviceSession::open(
+//!     link,
+//!     &ProfileRegistry::builtin(),
+//!     Arc::new(|event| println!("{event:?}")),
+//! )
+//! .await?;
+//! simulator.host.with(|ring| ring.perform(Gesture::Tap))?;
+//! session.close().await;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! The other modules are stand-ins for the programs around a device: an MCP
+//! server, the app's socket interface, a feedback loop.
 
 pub mod connectivity;
+pub mod device;
 /// The ring firmware's actual gesture-engine/codec sources, embedded via FFI
 /// (feature `device-core`, default on — see build.rs).
 #[cfg(feature = "device-core")]
@@ -41,13 +38,11 @@ pub mod emulator;
 pub mod feedback;
 pub mod mcp_mock;
 pub mod protocol;
-pub mod ring_specs;
 pub mod transport_adapters;
 pub mod trust;
-pub mod ui;
 
 #[cfg(feature = "tauri-gui")]
-pub mod tauri_app;
+pub mod window;
 
 // Re-export commonly used types
 pub use connectivity::*;
@@ -59,8 +54,5 @@ pub use emulator::{
 pub use feedback::*;
 pub use mcp_mock::*;
 pub use protocol::*;
-pub use ring_specs::HapticPattern as RingHapticPattern;
-pub use ring_specs::{RingSpec, RingSpecManager, RingType};
 pub use transport_adapters::*;
 pub use trust::*;
-pub use ui::*;
