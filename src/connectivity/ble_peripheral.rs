@@ -1769,7 +1769,11 @@ impl BlePeripheralTask {
                         subscribed_characteristics: Vec::new(),
                     }
                 });
-                if !entry.subscribed_characteristics.contains(&uuid.to_string()) {
+                if !entry
+                    .subscribed_characteristics
+                    .iter()
+                    .any(|existing_uuid| existing_uuid == uuid)
+                {
                     entry.subscribed_characteristics.push(uuid.to_string());
                 }
             } else if let Some(client) = clients.get_mut(client_id) {

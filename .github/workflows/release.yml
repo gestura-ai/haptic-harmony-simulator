@@ -147,21 +147,21 @@ jobs:
         run: cargo test --no-default-features --features cli-only --verbose
 
       - name: Run clippy (GUI)
-        run: cargo clippy --all-targets --features tauri-gui -- -D warnings
+        run: cargo clippy --all-targets --no-default-features --features tauri-gui -- -D warnings
 
       - name: Run tests (GUI)
-        run: cargo test --features tauri-gui --verbose
+        run: cargo test --no-default-features --features tauri-gui --verbose
 
       - name: Build GUI binary
-        run: cargo build --release --features tauri-gui
+        run: cargo build --release --no-default-features --features tauri-gui
 
-      - name: Run Linux all-features tests
+      - name: Run Linux tests with every firmware-free feature
         if: matrix.platform == 'linux'
-        run: cargo test --all-features --verbose
+        run: cargo test --no-default-features --features cli-only,tauri-gui,linux-ble --verbose
 
-      - name: Run Linux all-features clippy
+      - name: Run Linux clippy with every firmware-free feature
         if: matrix.platform == 'linux'
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        run: cargo clippy --all-targets --no-default-features --features cli-only,tauri-gui,linux-ble -- -D warnings
 
   package:
     name: Package ${{ matrix.display_name }}
@@ -320,7 +320,7 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-        run: tauri build --target ${{ matrix.target }} --features tauri-gui --bundles ${{ matrix.bundles }}
+        run: tauri build --target ${{ matrix.target }} --features tauri-gui --bundles ${{ matrix.bundles }} -- --no-default-features
 
       - name: Verify macOS signatures
         if: matrix.platform == 'macos'
