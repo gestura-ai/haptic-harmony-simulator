@@ -393,6 +393,7 @@ fn test_legacy_haptic_names_map_to_the_ratified_vocabulary() {
     let pattern = |name| haptic_from_legacy_parts(name, 0.8, 300).pattern;
     assert_eq!(pattern("notify"), SemanticHapticPattern::Tick);
     assert_eq!(pattern("success"), SemanticHapticPattern::Confirm);
+    assert_eq!(pattern("alert"), SemanticHapticPattern::Alert);
     assert_eq!(
         pattern("buzz"),
         SemanticHapticPattern::Custom {

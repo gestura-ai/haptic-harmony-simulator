@@ -163,6 +163,7 @@ impl From<&HapticPattern> for SemanticHapticPattern {
             HapticPattern::Success => Self::Confirm,
             HapticPattern::Error => Self::Error,
             HapticPattern::DoubleTick => Self::DoubleTick,
+            HapticPattern::Alert => Self::Alert,
             HapticPattern::Custom {
                 intensity,
                 duration,
@@ -181,6 +182,7 @@ impl From<SemanticHapticPattern> for HapticPattern {
             SemanticHapticPattern::Error => Self::Error,
             SemanticHapticPattern::Tick => Self::Notify,
             SemanticHapticPattern::DoubleTick => Self::DoubleTick,
+            SemanticHapticPattern::Alert => Self::Alert,
             // The emulator cannot play raw samples; approximate the waveform
             // with a pulse of its true playback duration.
             SemanticHapticPattern::Waveform {
@@ -226,6 +228,7 @@ pub fn haptic_from_legacy_parts(
         "error" => SemanticHapticPattern::Error,
         "tick" | "notify" => SemanticHapticPattern::Tick,
         "double_tick" | "doubletick" => SemanticHapticPattern::DoubleTick,
+        "alert" => SemanticHapticPattern::Alert,
         _ => SemanticHapticPattern::Custom {
             intensity,
             duration_ms: duration_ms.into(),

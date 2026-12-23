@@ -111,7 +111,7 @@ pub const TRUST_REVOKED: i32 = 2;
 pub struct HapticDecode {
     /// 0 = ok; negative errno-style values exactly as the device returns.
     pub err: i32,
-    /// 0 confirm, 1 error, 2 tick, 3 double_tick, 4 waveform (valid when err == 0).
+    /// 0 confirm, 1 error, 2 tick, 3 double_tick, 4 waveform, 5 alert (valid when err == 0).
     pub pattern: i32,
     pub sequence: u64,
     pub samples: Vec<i16>,

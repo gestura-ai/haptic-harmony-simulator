@@ -138,6 +138,7 @@ pub fn decode(bytes: &[u8], haptics: &Haptics) -> Result<Command, Refused> {
         "error" => Pattern::Error,
         "tick" | "notify" => Pattern::Tick,
         "double_tick" => Pattern::DoubleTick,
+        "alert" => Pattern::Alert,
         "custom" => Pattern::Custom,
         "waveform" => Pattern::Waveform,
         _ => return refuse(sequence, NOT_A_HAPTIC),

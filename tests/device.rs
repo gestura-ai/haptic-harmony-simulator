@@ -519,6 +519,7 @@ fn haptic_commands_are_read_the_way_the_ring_reads_them() {
     let kind = |k: &str| haptic(9, json!({ "pattern_kind": k }));
     for (bytes, sequence, reason) in [
         (kind("confirm"), 9, None),
+        (kind("alert"), 9, None),
         // Names from protocol 0.1.
         (kind("success"), 9, None),
         (kind("notify"), 9, None),
@@ -551,6 +552,26 @@ fn haptic_commands_are_read_the_way_the_ring_reads_them() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn an_alert_is_half_a_second() {
+    let mut device = ring();
+    let central = listening(&mut device);
+    send(
+        &mut device,
+        central,
+        &haptic(1, json!({ "pattern_kind": "alert" })),
+    )
+    .unwrap();
+    let events = device.drain().events;
+    assert!(events.iter().any(|e| matches!(
+        e,
+        SimEvent::Haptic {
+            duration_ms: 500,
+            ..
+        }
+    )));
 }
 
 #[test]

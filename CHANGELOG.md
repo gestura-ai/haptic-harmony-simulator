@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Haptic pattern `alert`: one steady buzz of half a second. A device whose file doesn't list it answers "pattern not supported".
+
 ## [0.2.0] - 2026-12-23
 
 ### Added
