@@ -8,7 +8,7 @@
 //! `device-core` feature at all.
 //!
 //! NOTE: the scenarios share the single global core instance and are
-//! stateful (sequence numbers, config), so all vectors run inside ONE test
+//! stateful (sequence numbers), so all vectors run inside ONE test
 //! fn, in filename order, exactly like `run_conformance.sh`.
 
 #![cfg(feature = "device-core")]
@@ -22,27 +22,34 @@ fn firmware_dir() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from("../haptic-basic-firmware"))
 }
 
-/// Renumbers `"message_id":"fw-N"` occurrences to start at fw-1, preserving
-/// order (see the comparison note in the test body).
-fn rebase_message_ids(text: &str) -> String {
-    const NEEDLE: &str = "\"message_id\":\"fw-";
+/// Renumbers message ids and gesture sequence numbers to start at the
+/// beginning, preserving order (see the comparison note in the test body).
+fn rebase(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    let mut offset: Option<i64> = None;
-    while let Some(idx) = rest.find(NEEDLE) {
-        let after = idx + NEEDLE.len();
-        out.push_str(&rest[..after]);
-        rest = &rest[after..];
-        let digits_end = rest
-            .find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(rest.len());
-        let n: i64 = rest[..digits_end].parse().expect("fw-N digits");
-        let base = *offset.get_or_insert(n - 1);
-        out.push_str(&(n - base).to_string());
-        rest = &rest[digits_end..];
+    let (mut ids, mut sequences) = (None, None);
+    for line in text.lines() {
+        let line = renumber(line, "\"message_id\":\"fw-", 1, &mut ids);
+        out.push_str(&if line.starts_with("EVENT ") {
+            renumber(&line, "\"sequence\":", 0, &mut sequences)
+        } else {
+            line
+        });
+        out.push('\n');
     }
-    out.push_str(rest);
     out
+}
+
+/// Renumbers what follows `needle`, so that the first one becomes `first`.
+fn renumber(line: &str, needle: &str, first: i64, offset: &mut Option<i64>) -> String {
+    let Some((before, after)) = line.split_once(needle) else {
+        return line.to_string();
+    };
+    let end = after
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(after.len());
+    let n: i64 = after[..end].parse().expect("a number");
+    let offset = *offset.get_or_insert(n - first);
+    format!("{before}{needle}{}{}", n - offset, &after[end..])
 }
 
 #[test]
@@ -77,18 +84,20 @@ fn golden_vectors_match_firmware() {
             .expect("read expected")
             .replace("\r\n", "\n");
 
+        // The firmware's runner starts a new program for each.
+        core.restart();
         let actual = core
             .replay_scenario(&scenario)
             .unwrap_or_else(|e| panic!("replay failed for {}: {e}", scenario_path.display()));
 
-        // The core's message-id counter (fw-N) is per-process bookkeeping:
-        // run_conformance.sh resets it by running each scenario in a fresh
-        // process, while this test replays all scenarios in one. Rebase the
-        // ids to start at fw-1 per scenario — ordering within a scenario is
+        // The core's message-id counter (fw-N) and gesture sequence are
+        // per-process bookkeeping: run_conformance.sh resets them by running
+        // each scenario in a fresh process, while this test replays all
+        // scenarios in one. Rebase both per scenario — ordering within a scenario is
         // preserved exactly; everything else is compared byte-for-byte.
         assert_eq!(
-            rebase_message_ids(&actual),
-            rebase_message_ids(&expected),
+            rebase(&actual),
+            rebase(&expected),
             "golden-vector mismatch for {} — the embedded core diverges from \
              the checked-in firmware vectors",
             scenario_path.display()

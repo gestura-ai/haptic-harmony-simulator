@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "The window hears about the device; everything else goes through its one command.",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

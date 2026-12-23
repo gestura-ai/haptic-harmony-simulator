@@ -198,20 +198,9 @@ icons:
 # Ring Simulation Commands
 # ==========================
 
-# Run B1 ring simulation (current)
-sim-b1:
-    @echo "Starting B1 ring simulation..."
-    cargo run --features tauri-gui -- --mode gui --ring-type b1
-
-# Run A1 ring simulation (future)
-sim-a1:
-    @echo "Starting A1 ring simulation..."
-    cargo run --features tauri-gui -- --mode gui --ring-type a1
-
-# Run P1 ring simulation (future)
-sim-p1:
-    @echo "Starting P1 ring simulation..."
-    cargo run --features tauri-gui -- --mode gui --ring-type p1
+# Simulate a device in a window: a built-in one, or a device file
+sim device="b1":
+    cargo run --features tauri-gui -- --device {{device}}
 
 # Cleanup Commands
 # ==================
@@ -221,7 +210,6 @@ clean:
     @echo "Cleaning build artifacts..."
     cargo clean
     rm -rf target/
-    rm -rf ui/dist/
     rm -rf coverage/
 
 # Clean everything including dependencies
