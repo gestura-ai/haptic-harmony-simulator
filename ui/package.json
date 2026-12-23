@@ -19,7 +19,7 @@
     "gestura"
   ],
   "author": "Gestura AI",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "devDependencies": {},
   "dependencies": {}
 }

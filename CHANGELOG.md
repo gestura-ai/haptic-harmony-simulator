@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The license is now Apache 2.0, in place of the Gestura Prosperity Software License 1.1. The Flatpak metadata, the UI package and the contributing guide said MIT and now match.
+
 ### Added
 - `rotate` gesture (device-truth kind, protocol v0.3.0): new `GestureType::Rotate { direction }` in the emulator model, projected to `SemanticGesture::Rotate` on the wire and driven through the firmware engine (`UiGesture::RotateCw/Ccw`) under `device-core`. Reachable from the CLI (`↑`/`r`, `↓`/`R`), the Tauri `trigger_gesture` command (`rotate-cw`, `rotate-ccw`) and the web UI (buttons + arrow keys). Before this, no user input could produce a rotate.
 - Directional swipes from every input: the CLI `s` key now cycles Up → Right → Down → Left, `←`/`→` emit the horizontal slides that ARE the device-truth swipes, and `trigger_gesture` accepts `slide-up|down|left|right` / `swipe-left|right`. Before this, every input path hard-coded `SlideDirection::Up`.

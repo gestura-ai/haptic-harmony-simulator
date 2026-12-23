@@ -2,7 +2,7 @@
 
 [![Rust](https://img.shields.io/badge/rust-1.85+-orange.svg)](https://www.rust-lang.org)
 [![Tauri2](https://img.shields.io/badge/tauri-2.0+-purple.svg)](Tauri2)
-[![License](https://img.shields.io/badge/License-GPSL--1.1-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg)]()
 
 > **Advanced Haptic Ring Simulation Toolkit** - A comprehensive Rust-based simulation environment for haptic feedback rings with BLE peripheral emulation.
@@ -502,7 +502,7 @@ See the `examples/` directory for:
 
 ## License
 
-This project is licensed under the Gestura Prosperity Software License 1.1 (GPSL-1.1, `LicenseRef-Gestura-Prosperity-1.1`) - see the [LICENSE](LICENSE) file for details. (Relicensed from BSD-3-Clause on 2026-07-10.)
+This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details.
 
 ## Acknowledgments
 
