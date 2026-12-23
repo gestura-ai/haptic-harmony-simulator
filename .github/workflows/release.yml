@@ -28,7 +28,7 @@ env:
 jobs:
   prepare:
     name: Prepare release metadata
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
@@ -39,12 +39,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Releases come from main
-        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
-        run: |
-          echo "Run this on main, not on $GITHUB_REF_NAME" >&2
-          exit 1
 
       - name: Validate tag and version metadata
         id: meta
@@ -441,6 +435,8 @@ jobs:
   draft:
     name: Sign and draft the GitHub release
     needs: [prepare, package]
+    # Releases come from main. A run on another branch only tries the build.
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
