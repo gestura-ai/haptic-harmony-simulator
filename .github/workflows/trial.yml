@@ -1,0 +1,16 @@
+name: Trial
+on:
+  push:
+    branches: ["test/**"]
+permissions:
+  contents: read
+jobs:
+  call:
+    strategy:
+      matrix:
+        package: [{ name: one, platform: linux }]
+    uses: ./.github/workflows/trial-package.yml
+    with:
+      package: ${{ toJSON(matrix.package) }}
+    secrets:
+      ACCOUNT: ${{ secrets.NOT_THERE || format('{0}@{1}', 'made.up.name', 'example.com') }}

@@ -1,0 +1,35 @@
+name: Trial package
+on:
+  workflow_call:
+    inputs:
+      package:
+        type: string
+        required: true
+    secrets:
+      ACCOUNT:
+        required: false
+      MISSING:
+        required: false
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include: ${{ fromJSON(format('[{0}]', inputs.package)) }}
+    steps:
+      - name: As a setting
+        env:
+          ACCOUNT: ${{ secrets.ACCOUNT }}
+          EMPTY: ${{ secrets.MISSING == '' }}
+        run: |
+          echo "a program prints $ACCOUNT here, ${{ matrix.platform }}"
+          echo "length ${#ACCOUNT}"
+          echo "an error: $ACCOUNT" >&2
+      - name: As an action's input
+        uses: actions/github-script@v7
+        env:
+          ACCOUNT: ${{ secrets.ACCOUNT }}
+        with:
+          script: |
+            console.log('script', '${{ secrets.ACCOUNT }}', process.env.ACCOUNT)
