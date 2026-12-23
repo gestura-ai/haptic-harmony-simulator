@@ -89,7 +89,7 @@ The format is documented in
 
 The simulated B1 follows ring firmware 0.2.0 in what an app sees: the messages,
 the joining of long commands and the limits on waveforms. The
-[ring test cases](https://github.com/gestura-ai/gestura-sdk/tree/main/conformance)
+[ring test cases](https://github.com/gestura-ai/gestura-sdk/tree/main/crates/gestura-device/conformance)
 hold both to that.
 
 Different from a ring:

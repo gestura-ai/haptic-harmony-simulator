@@ -6,7 +6,7 @@ Haptic Harmony Simulator's canonical release pipeline lives in `.github/workflow
 
 ## Triggers
 
-### Release build and publish
+### Release build
 
 - `push` to a tag matching `v*`
 - `workflow_dispatch` with a required `tag` input such as `v0.1.0`
@@ -38,14 +38,19 @@ The workflow fails immediately if:
 2. **Validate**
    - runs cross-platform checks before packaging
    - runs the Linux all-features surface in CI
-3. **Package**
-   - builds signed macOS and Windows bundles when secrets are present
-   - builds Linux bundles and CLI archives
+3. **Third-party notices**
+   - writes the licence of every library that the program includes, and stops at a licence that `packaging/notices/about.toml` doesn't list
+4. **Package**
+   - builds the Linux bundles and CLI archive
+   - builds and signs the macOS and Windows installers and CLI archives, each only when all of its signing secrets are set
+   - puts `LICENSE`, `THIRD_PARTY_NOTICES.txt` and `RUST_LIBRARY_NOTICES.html` in every package and archive
    - normalizes release asset names
-4. **Publish GitHub release**
-   - downloads packaged artifacts
+5. **Sign and draft the GitHub release**
    - generates a unified SHA256 manifest
-   - creates or updates the GitHub release
+   - signs every file with GitHub build provenance, which needs no secret, and checks each signature
+   - creates a **draft** release with the version's section of `CHANGELOG.md`, saying what is signed and which platforms are left out
+
+A person publishes the draft. The workflow never does, and it leaves a published release alone.
 
 ## Canonical release assets
 
@@ -55,7 +60,6 @@ The release workflow publishes normalized installer artifacts and companion CLI 
   - `haptic-harmony-simulation-macos-x64.dmg`
   - `haptic-harmony-simulation-macos-arm64.dmg`
 - Linux
-  - `haptic-harmony-simulation-linux-x64.AppImage`
   - `haptic-harmony-simulation-linux-x64.deb`
   - `haptic-harmony-simulation-linux-x64.rpm` when available
 - Windows
@@ -80,7 +84,13 @@ The release workflow publishes normalized installer artifacts and companion CLI 
 - `WINDOWS_CERTIFICATE`
 - `WINDOWS_CERTIFICATE_PASSWORD`
 
-If these signing secrets are incomplete, the workflow fails closed for the affected signed platform.
+If a platform's secrets are incomplete, the release has no files for that platform: an unsigned installer is never built. The run's summary names the missing secrets.
+
+To check a downloaded file:
+
+```bash
+gh attestation verify haptic-harmony-simulation-linux-x64.deb --repo gestura-ai/haptic-harmony-simulator
+```
 
 ## Optional downstream publishing secrets
 
@@ -99,17 +109,16 @@ If these are absent, `.github/workflows/package-managers.yml` skips the correspo
    - `just validate`
    - `just verify-github-actions`
    - `just show-version`
-3. Merge the release commit
-4. Push the release tag:
-   - `git tag vX.Y.Z`
-   - `git push origin vX.Y.Z`
-5. Monitor the `Release` workflow and verify uploaded assets
-6. If package-manager tokens are configured, monitor the `Package Managers` workflow
+3. Give the version its own section in `CHANGELOG.md`
+4. Merge it into `dev`, then `dev` into `main`, each by pull request with every check passing and an ordinary merge commit
+5. Run the `Release` workflow on `main` with the tag
+6. Read the draft release and its files, then publish it. Publishing makes the tag
+7. If package-manager tokens are configured, monitor the `Package Managers` workflow, which publishing starts
 
 ## Manual dry-run examples
 
 ```bash
-gh workflow run release.yml -f tag=v0.1.0
+gh workflow run release.yml --ref main -f tag=v0.2.0
 gh workflow run package-managers.yml -f tag=v0.1.0
 ```
 

@@ -71,7 +71,7 @@ impl SocketClient {
 
         let auth_data = serde_json::json!({
             "device_type": "haptic_harmony_ring_sim",
-            "version": "0.1.0",
+            "version": env!("CARGO_PKG_VERSION"),
             "capabilities": ["gesture", "haptic", "mcp"]
         });
 

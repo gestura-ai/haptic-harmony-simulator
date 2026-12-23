@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "resources": {
+      "LICENSE": "LICENSE",
+      "RUST_LIBRARY_NOTICES.html": "RUST_LIBRARY_NOTICES.html",
+      "THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt"
+    }
+  }
+}
