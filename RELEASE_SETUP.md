@@ -25,7 +25,6 @@ Tagged releases upload normalized assets directly to the GitHub release page:
 - `haptic-harmony-simulation-macos-arm64.dmg`
 - `haptic-harmony-simulation-windows-x64.exe`
 - `haptic-harmony-simulation-windows-x64.msi`
-- `haptic-harmony-simulation-linux-x64.AppImage`
 - `haptic-harmony-simulation-linux-x64.deb`
 - `haptic-harmony-simulation-linux-x64.rpm` when available
 - CLI archives per platform/architecture

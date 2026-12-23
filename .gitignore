@@ -21,3 +21,7 @@ target
 #.idea/
 
 .DS_Store
+
+# Written by the Release workflow
+/THIRD_PARTY_NOTICES.txt
+/RUST_LIBRARY_NOTICES.html

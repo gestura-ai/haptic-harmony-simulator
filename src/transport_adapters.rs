@@ -3,19 +3,18 @@
 //! These adapters project one transport-agnostic semantic envelope into BLE,
 //! socket, and MCP-specific message shapes without redefining payload meaning.
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 
-use crate::connectivity::ble_peripheral::{BleGestureData, ring_uuids};
 use crate::connectivity::socket_client::GesturaMessage;
 use crate::mcp_mock::{McpMessage, NotificationPriority};
-use crate::protocol::{ProtocolEnvelope, SemanticGesture, SimulatorCommand, SimulatorEvent};
+use crate::protocol::{DeviceCommand, DeviceEvent, ProtocolEnvelope, ring_uuids};
 use crate::trust::{DegradedMode, TrustState};
 
 /// BLE projection frame generated from a shared semantic envelope.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectedBleFrame {
     /// BLE characteristic UUID that should carry the payload.
-    pub characteristic_uuid: &'static str,
+    pub characteristic_uuid: uuid::Uuid,
     /// Encoded transport payload.
     pub payload: Vec<u8>,
 }
@@ -33,10 +32,7 @@ impl SocketProtocolAdapter {
     }
 
     /// Projects an event envelope into the socket transport message shape.
-    pub fn project_event(
-        &self,
-        event: &ProtocolEnvelope<SimulatorEvent>,
-    ) -> Result<GesturaMessage> {
+    pub fn project_event(&self, event: &ProtocolEnvelope<DeviceEvent>) -> Result<GesturaMessage> {
         Ok(GesturaMessage {
             message_type: "protocol_event".to_string(),
             session_id: self.session_id.clone(),
@@ -48,7 +44,7 @@ impl SocketProtocolAdapter {
     /// Projects a command envelope into the socket transport message shape.
     pub fn project_command(
         &self,
-        command: &ProtocolEnvelope<SimulatorCommand>,
+        command: &ProtocolEnvelope<DeviceCommand>,
     ) -> Result<GesturaMessage> {
         Ok(GesturaMessage {
             message_type: "protocol_command".to_string(),
@@ -65,7 +61,7 @@ pub struct McpProtocolAdapter;
 
 impl McpProtocolAdapter {
     /// Projects an event envelope into an MCP notification message.
-    pub fn project_event(&self, event: &ProtocolEnvelope<SimulatorEvent>) -> Result<McpMessage> {
+    pub fn project_event(&self, event: &ProtocolEnvelope<DeviceEvent>) -> Result<McpMessage> {
         Ok(McpMessage::Notification {
             id: uuid::Uuid::new_v4().to_string(),
             content: serde_json::to_string(event)?,
@@ -83,52 +79,29 @@ impl BleProtocolAdapter {
     /// Projects an event envelope into a BLE characteristic frame.
     pub fn project_event(
         &self,
-        event: &ProtocolEnvelope<SimulatorEvent>,
+        event: &ProtocolEnvelope<DeviceEvent>,
     ) -> Result<ProjectedBleFrame> {
-        match &event.payload {
-            SimulatorEvent::Gesture(gesture) => {
-                let ble_gesture = BleGestureData {
-                    gesture_type: legacy_gesture_label(&gesture.gesture).to_string(),
-                    timestamp: event.timestamp_ms,
-                    confidence: gesture.confidence,
-                    data: serde_json::to_vec(event)?,
-                };
-
-                Ok(ProjectedBleFrame {
-                    characteristic_uuid: ring_uuids::GESTURE_EVENT_UUID,
-                    payload: serde_json::to_vec(&ble_gesture)?,
-                })
+        let (characteristic_uuid, payload) = match &event.payload {
+            DeviceEvent::Gesture(_) => (ring_uuids::GESTURE_EVENT_UUID, serde_json::to_vec(event)?),
+            // One byte; the rest of the battery is in the state snapshot.
+            DeviceEvent::Battery(battery) => {
+                (ring_uuids::BATTERY_LEVEL_UUID, vec![battery.level_percent])
             }
-            // Behavioral mirror (fidelity item 2, 2026-07-09): the REAL
-            // ring's battery characteristic carries a single raw percent
-            // byte — rich battery data (voltage, temperature, health) rides
-            // the state snapshot instead. Hosts already accept both forms.
-            SimulatorEvent::Battery(snapshot) => Ok(ProjectedBleFrame {
-                characteristic_uuid: ring_uuids::BATTERY_LEVEL_UUID,
-                payload: vec![snapshot.level_percent],
-            }),
-            // Full envelope on the wire — matches the firmware's snapshot
-            // emitter (golden vectors, 2026-07-08). Was bare snapshot JSON;
-            // hosts parse enveloped-first with a bare fallback.
-            SimulatorEvent::StateSnapshot(_) => Ok(ProjectedBleFrame {
-                characteristic_uuid: ring_uuids::STATE_SNAPSHOT_UUID,
-                payload: serde_json::to_vec(event)?,
-            }),
-            // Acks ride the state-snapshot characteristic as a full envelope
-            // (no dedicated characteristic in the frozen 6-entry UUID table).
-            // Hosts distinguish by attempting envelope parse first; snapshot
-            // parsers that don't know acks simply ignore the payload.
-            SimulatorEvent::Ack(_) => Ok(ProjectedBleFrame {
-                characteristic_uuid: ring_uuids::STATE_SNAPSHOT_UUID,
-                payload: serde_json::to_vec(event)?,
-            }),
-        }
+            DeviceEvent::StateSnapshot(_) | DeviceEvent::Ack(_) => {
+                (ring_uuids::STATE_SNAPSHOT_UUID, serde_json::to_vec(event)?)
+            }
+            other => bail!("{other:?} never travels over Bluetooth"),
+        };
+        Ok(ProjectedBleFrame {
+            characteristic_uuid,
+            payload,
+        })
     }
 
     /// Projects a command envelope into a BLE characteristic frame.
     pub fn project_command(
         &self,
-        command: &ProtocolEnvelope<SimulatorCommand>,
+        command: &ProtocolEnvelope<DeviceCommand>,
     ) -> Result<ProjectedBleFrame> {
         Ok(ProjectedBleFrame {
             characteristic_uuid: ring_uuids::HAPTIC_COMMAND_UUID,
@@ -139,7 +112,6 @@ impl BleProtocolAdapter {
 
 /// Combined projection set for parity testing and shared fan-out.
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct ProtocolProjectionSet {
     /// BLE projection.
     pub ble: ProjectedBleFrame,
@@ -151,7 +123,6 @@ pub struct ProtocolProjectionSet {
 
 /// Shared adapter hub that fans one semantic event out to all transport projections.
 #[derive(Debug, Clone, Default)]
-#[allow(dead_code)]
 pub struct ProtocolAdapterHub {
     ble: BleProtocolAdapter,
     socket: SocketProtocolAdapter,
@@ -160,7 +131,6 @@ pub struct ProtocolAdapterHub {
 
 impl ProtocolAdapterHub {
     /// Creates a new hub with an optional socket session identifier.
-    #[allow(dead_code)]
     pub fn new(socket_session_id: Option<String>) -> Self {
         Self {
             ble: BleProtocolAdapter,
@@ -170,10 +140,9 @@ impl ProtocolAdapterHub {
     }
 
     /// Fans one semantic event into all supported transport projections.
-    #[allow(dead_code)]
     pub fn fan_out_event(
         &self,
-        event: &ProtocolEnvelope<SimulatorEvent>,
+        event: &ProtocolEnvelope<DeviceEvent>,
     ) -> Result<ProtocolProjectionSet> {
         Ok(ProtocolProjectionSet {
             ble: self.ble.project_event(event)?,
@@ -183,24 +152,12 @@ impl ProtocolAdapterHub {
     }
 }
 
-fn legacy_gesture_label(gesture: &SemanticGesture) -> &'static str {
-    match gesture {
-        SemanticGesture::Tap => "tap",
-        SemanticGesture::DoubleTap => "double_tap",
-        SemanticGesture::Hold { .. } => "hold",
-        SemanticGesture::Swipe { .. } => "swipe",
-        SemanticGesture::Rotate { .. } => "rotate",
-        SemanticGesture::Slide { .. } => "slide",
-        SemanticGesture::Tilt { .. } => "tilt",
-    }
-}
-
-fn notification_priority_for_event(event: &SimulatorEvent) -> NotificationPriority {
+fn notification_priority_for_event(event: &DeviceEvent) -> NotificationPriority {
     match event {
-        SimulatorEvent::Battery(snapshot) if snapshot.level_percent <= 10 => {
+        DeviceEvent::Battery(snapshot) if snapshot.level_percent <= 10 => {
             NotificationPriority::High
         }
-        SimulatorEvent::StateSnapshot(snapshot) => {
+        DeviceEvent::StateSnapshot(snapshot) => {
             if snapshot.trust_state == TrustState::Revoked {
                 NotificationPriority::Critical
             } else if snapshot.degraded_modes.contains(&DegradedMode::LowBattery)

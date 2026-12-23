@@ -229,7 +229,6 @@ clean: ## Clean build artifacts
 	cd ui && npm run clean
 	rm -rf coverage/
 	rm -rf target/
-	rm -rf ui/dist/
 
 clean-deps: ## Clean dependencies (requires reinstall)
 	$(MAKE) clean
@@ -258,14 +257,9 @@ setup-ci: ## Setup CI environment
 	cargo install cargo-audit cargo-tarpaulin
 
 # Ring simulation targets
-sim-b1: ## Run B1 ring simulation
-	cargo run --features tauri-gui -- --mode gui --ring-type b1
-
-sim-a1: ## Run A1 ring simulation (future)
-	cargo run --features tauri-gui -- --mode gui --ring-type a1
-
-sim-p1: ## Run P1 ring simulation (future)
-	cargo run --features tauri-gui -- --mode gui --ring-type p1
+DEVICE ?= b1
+sim: ## Simulate a device in a window (DEVICE=b1, or a device file)
+	cargo run --features tauri-gui -- --device $(DEVICE)
 
 # Utility targets
 check: ## Quick check without building

@@ -38,7 +38,7 @@ help:
     @echo "  package              # package the app for the current native platform"
     @echo "  package-macos        # build a macOS DMG on macOS"
     @echo "  package-windows      # build Windows NSIS/MSI installers on Windows"
-    @echo "  package-linux        # build Linux AppImage/DEB/RPM packages on Linux"
+    @echo "  package-linux        # build Linux DEB/RPM packages on Linux"
     @echo "  package-all          # print the cross-platform packaging plan"
     @echo "  release-macos        # run the macOS release workflow"
     @echo "  release-windows      # run the Windows release workflow"
@@ -198,20 +198,9 @@ icons:
 # Ring Simulation Commands
 # ==========================
 
-# Run B1 ring simulation (current)
-sim-b1:
-    @echo "Starting B1 ring simulation..."
-    cargo run --features tauri-gui -- --mode gui --ring-type b1
-
-# Run A1 ring simulation (future)
-sim-a1:
-    @echo "Starting A1 ring simulation..."
-    cargo run --features tauri-gui -- --mode gui --ring-type a1
-
-# Run P1 ring simulation (future)
-sim-p1:
-    @echo "Starting P1 ring simulation..."
-    cargo run --features tauri-gui -- --mode gui --ring-type p1
+# Simulate a device in a window: a built-in one, or a device file
+sim device="b1":
+    cargo run --features tauri-gui -- --device {{device}}
 
 # Cleanup Commands
 # ==================
@@ -221,7 +210,6 @@ clean:
     @echo "Cleaning build artifacts..."
     cargo clean
     rm -rf target/
-    rm -rf ui/dist/
     rm -rf coverage/
 
 # Clean everything including dependencies
