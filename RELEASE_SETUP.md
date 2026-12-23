@@ -41,14 +41,16 @@ Tagged releases upload normalized assets directly to the GitHub release page:
 - `APPLE_PASSWORD`
 - `APPLE_TEAM_ID`
 
-Tagged releases **fail closed** for macOS packaging if any of these are missing.
+`APPLE_SIGNING_IDENTITY`, `APPLE_ID` and `APPLE_TEAM_ID` can be secrets or plain repository or organization variables. The build passes all three on as secrets, so its log hides them. Without all six, a release has no macOS files.
 
 ### Windows code signing
 
-- `WINDOWS_CERTIFICATE`
-- `WINDOWS_CERTIFICATE_PASSWORD`
+- `ESIGNER_USERNAME`
+- `ESIGNER_PASSWORD`
+- `ESIGNER_CREDENTIAL_ID`
+- `ESIGNER_TOTP_SECRET`
 
-Tagged releases **fail closed** for Windows packaging if either secret is missing.
+Without all four, or without **sign_windows** ticked in the run, a release has no Windows files. See `WINDOWS_CODE_SIGNING_SETUP.md`.
 
 ### Optional downstream publishing secrets
 

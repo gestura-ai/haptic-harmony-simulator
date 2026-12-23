@@ -416,8 +416,10 @@ test-apple-cert:
 check-windows-signing:
     @echo "🔍 Checking Windows code signing setup..."
     @echo "Environment variables status:"
-    @echo "- WINDOWS_CERTIFICATE: $(if [ -n "$WINDOWS_CERTIFICATE" ]; then echo "✅ Set"; else echo "❌ Not set"; fi)"
-    @echo "- WINDOWS_CERTIFICATE_PASSWORD: $(if [ -n "$WINDOWS_CERTIFICATE_PASSWORD" ]; then echo "✅ Set"; else echo "❌ Not set"; fi)"
+    @echo "- ESIGNER_USERNAME: $(if [ -n "$ESIGNER_USERNAME" ]; then echo "✅ Set"; else echo "❌ Not set"; fi)"
+    @echo "- ESIGNER_PASSWORD: $(if [ -n "$ESIGNER_PASSWORD" ]; then echo "✅ Set"; else echo "❌ Not set"; fi)"
+    @echo "- ESIGNER_CREDENTIAL_ID: $(if [ -n "$ESIGNER_CREDENTIAL_ID" ]; then echo "✅ Set"; else echo "❌ Not set"; fi)"
+    @echo "- ESIGNER_TOTP_SECRET: $(if [ -n "$ESIGNER_TOTP_SECRET" ]; then echo "✅ Set"; else echo "❌ Not set"; fi)"
     @echo ""
     @echo "📖 See WINDOWS_CODE_SIGNING_SETUP.md for detailed setup instructions"
 
@@ -472,14 +474,10 @@ verify-windows-build:
         else \
             echo "⚠️  SSL.com timestamp server not configured"; \
         fi; \
-        if grep -q "certificateThumbprint.*null" tauri.conf.json; then \
-            echo "⚠️  No Windows code signing certificate configured"; \
-            echo "📋 Required GitHub Secrets for SSL.com:"; \
-            echo "   - WINDOWS_CERTIFICATE (base64 encoded .p12)"; \
-            echo "   - WINDOWS_CERTIFICATE_PASSWORD"; \
-            echo "   - WINDOWS_SIGNING_SUBJECT_NAME"; \
-        else \
+        if [ -f "packaging/windows/signing.conf.json" ]; then \
             echo "✅ Windows code signing configured"; \
+        else \
+            echo "❌ Windows code signing settings missing"; \
         fi; \
         if [ -f "icons/icon.ico" ]; then \
             echo "✅ Windows icon file found"; \
@@ -489,7 +487,7 @@ verify-windows-build:
         echo ""; \
         echo "🚀 To run full SSL.com verification:"; \
         echo "   On Windows: powershell -ExecutionPolicy Bypass -File scripts/verify-windows-build.ps1"; \
-        echo "📖 See SSL_COM_WINDOWS_SIGNING_GUIDE.md for complete setup"; \
+        echo "📖 See WINDOWS_CODE_SIGNING_SETUP.md for complete setup"; \
     else \
         echo "Running on Windows - executing SSL.com PowerShell verification..."; \
         powershell -ExecutionPolicy Bypass -File scripts/verify-windows-build.ps1; \

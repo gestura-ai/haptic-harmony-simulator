@@ -24,13 +24,7 @@ This guide addresses potential Windows-specific issues and ensures the Haptic Ha
 ### **2. Code Signing** ⚠️ **HIGH PRIORITY**
 **Issue**: Unsigned executables trigger Windows Defender SmartScreen warnings
 **Impact**: Users see "Windows protected your PC" warnings
-**Current Status**: `certificateThumbprint: null` (not signed)
-
-**Required Actions**:
-1. Purchase Windows Code Signing Certificate
-2. Configure GitHub Secrets:
-   - `WINDOWS_CERTIFICATE` (Base64 encoded .p12/.pfx)
-   - `WINDOWS_CERTIFICATE_PASSWORD`
+**Current Status**: the release workflow signs the program and both installers with Gestura's SSL.com certificate. See `WINDOWS_CODE_SIGNING_SETUP.md`.
 
 ### **3. Windows Version Compatibility**
 **Current**: No minimum Windows version specified
@@ -48,9 +42,7 @@ The NSIS installer now includes:
 - ✅ **Professional Appearance**: Proper branding and metadata
 
 ### **WiX MSI Configuration**
-- ✅ **WebView2 Component**: Includes WebView2 dependency
 - ✅ **Localization**: English language support
-- ✅ **Custom Template**: Uses `main.wxs` template
 
 ---
 
@@ -253,10 +245,8 @@ Get-AppxPackage -Name Microsoft.WebView2
 ## 🚀 **Next Steps**
 
 ### **High Priority**
-1. **Purchase Code Signing Certificate**
-2. **Configure Windows code signing in GitHub Actions**
-3. **Test WebView2 automatic installation**
-4. **Create Windows-specific documentation**
+1. **Test WebView2 automatic installation**
+2. **Create Windows-specific documentation**
 
 ### **Medium Priority**
 1. **Add minimum Windows version requirement**

@@ -57,9 +57,6 @@
       },
       "wix": {
         "language": "en-US",
-        "componentRefs": [
-          "WebView2"
-        ],
         "bannerPath": null,
         "dialogImagePath": null
       },
