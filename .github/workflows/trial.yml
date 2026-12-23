@@ -2,7 +2,7 @@ name: Trial
 # Packs the installers with a certificate made on the spot. Nothing is kept.
 on:
   push:
-    branches: [test/installer-packing]
+    branches: ["test/**"]
 permissions:
   contents: read
 jobs:
