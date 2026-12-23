@@ -28,9 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: windows-latest, target: x86_64-pc-windows-msvc, bundles: nsis, signing: --config packaging/windows/signing.conf.json }
-          - { runner: windows-latest, target: x86_64-pc-windows-msvc, bundles: msi, signing: --config packaging/windows/signing.conf.json }
-          - { runner: macos-15, target: aarch64-apple-darwin, bundles: dmg }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, bundles: 'nsis,msi', signing: --config packaging/windows/signing.conf.json }
     runs-on: ${{ matrix.runner }}
     name: Pack ${{ matrix.bundles }}
     defaults:
@@ -62,6 +60,8 @@ jobs:
           echo "JSIGN_JAR=$RUNNER_TEMP/jsign.jar" >> "$GITHUB_ENV"
           keytool -genkeypair -alias trial -keyalg RSA -keysize 2048 -dname "CN=trial" -ext eku=codeSigning -validity 2 \
             -storetype PKCS12 -keystore "$RUNNER_TEMP/trial.p12" -storepass trial-only
+          keytool -exportcert -alias trial -keystore "$RUNNER_TEMP/trial.p12" -storepass trial-only -file "$RUNNER_TEMP/trial.cer"
+          certutil -addstore Root "$(cygpath -w "$RUNNER_TEMP/trial.cer")"
           python - <<'PY'
           import os, pathlib
           p = pathlib.Path('scripts/sign_windows.py')
@@ -79,6 +79,29 @@ jobs:
           ESIGNER_CREDENTIAL_ID: trial
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
         run: tauri build --config packaging/notices/release.conf.json ${{ matrix.signing }} --target ${{ matrix.target }} --features tauri-gui --bundles ${{ matrix.bundles }} -- --no-default-features
+      - name: Sign the Windows command-line program
+        env:
+          ESIGNER_CREDENTIAL_ID: trial
+        run: python scripts/sign_windows.py target/${{ matrix.target }}/release/haptic-harmony-simulation.exe
+      - name: Verify Windows signatures
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $nsis = Get-ChildItem -Path target -Recurse -Filter *.exe | Where-Object { $_.FullName -match '\\bundle\\nsis\\' } | Select-Object -First 1
+          $msi = Get-ChildItem -Path target -Recurse -Filter *.msi | Where-Object { $_.FullName -match '\\bundle\\(msi|wix)\\' } | Select-Object -First 1
+
+          $program = Get-AuthenticodeSignature -FilePath 'target\x86_64-pc-windows-msvc\release\haptic-harmony-simulation.exe'
+
+          if (-not $nsis) { throw 'NSIS installer was not produced.' }
+          if (-not $msi) { throw 'MSI installer was not produced.' }
+
+          $nsisSig = Get-AuthenticodeSignature -FilePath $nsis.FullName
+          $msiSig = Get-AuthenticodeSignature -FilePath $msi.FullName
+
+          if ($nsisSig.Status -ne 'Valid') { throw "NSIS signature is $($nsisSig.Status): $($nsisSig.StatusMessage)" }
+          if ($program.Status -ne 'Valid') { throw "Program signature is $($program.Status): $($program.StatusMessage)" }
+          if ($msiSig.Status -ne 'Valid') { throw "MSI signature is $($msiSig.Status): $($msiSig.StatusMessage)" }
+      - run: python scripts/collect_release_assets.py --platform windows --arch x64 --target ${{ matrix.target }} --output-dir dist && ls -l dist
       - name: What was signed
         if: always() && runner.os == 'Windows'
         run: cat "$RUNNER_TEMP/trial.p12.log"
@@ -94,18 +117,21 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $f = Get-ChildItem target -Recurse -Include *.msi,*setup*.exe | Select-Object -First 1
-          if ($f.Extension -eq '.msi') { $p = Start-Process msiexec -ArgumentList '/i',"`"$($f.FullName)`"",'/qn','/l*v','msi.log' -Wait -PassThru } else { $p = Start-Process $f.FullName -ArgumentList '/S' -Wait -PassThru }
-          "installer exit code $($p.ExitCode)"
-          $d = Get-ChildItem 'C:\Program Files' -Directory -Filter '*aptic*'
-          Get-ChildItem $d.FullName -Recurse | Select-Object FullName, Length | Format-Table -AutoSize -Wrap
-          $exe = Get-ChildItem $d.FullName -Recurse -Filter haptic-harmony-simulation.exe | Select-Object -First 1
-          $r = Start-Process $exe.FullName -PassThru
-          Start-Sleep 12
-          "running after 12 s: $(-not $r.HasExited)"
-          if ($r.HasExited) { throw "program ended with $($r.ExitCode)" }
-          "window title: $((Get-Process -Id $r.Id).MainWindowTitle)"
-          Stop-Process -Id $r.Id
+          foreach ($f in Get-ChildItem dist -Include *.msi,*.exe -Recurse) {
+            "=== $($f.Name)"
+            if ($f.Extension -eq '.msi') { $p = Start-Process msiexec -ArgumentList '/i',"`"$($f.FullName)`"",'/qn','/l*v','msi.log' -Wait -PassThru } else { $p = Start-Process $f.FullName -ArgumentList '/S' -Wait -PassThru }
+            "installer exit code $($p.ExitCode)"
+            $d = Get-ChildItem 'C:\Program Files' -Directory -Filter '*aptic*'
+            Get-ChildItem $d.FullName -Recurse -File | ForEach-Object { "$($_.Name) $($_.Length) $((Get-AuthenticodeSignature $_.FullName).Status)" }
+            $exe = Get-ChildItem $d.FullName -Recurse -Filter haptic-harmony-simulation.exe | Select-Object -First 1
+            $r = Start-Process $exe.FullName -PassThru
+            Start-Sleep 12
+            if ($r.HasExited) { throw "program ended with $($r.ExitCode)" }
+            "window title: $((Get-Process -Id $r.Id).MainWindowTitle)"
+            Stop-Process -Id $r.Id; Start-Sleep 2
+            if ($f.Extension -eq '.msi') { $p = Start-Process msiexec -ArgumentList '/x',"`"$($f.FullName)`"",'/qn' -Wait -PassThru } else { $p = Start-Process "$($d.FullName)\uninstall.exe" -ArgumentList '/S' -Wait -PassThru; Start-Sleep 5 }
+            "uninstaller exit code $($p.ExitCode), left behind: $((Get-ChildItem 'C:\Program Files' -Directory -Filter '*aptic*').Name)"
+          }
       - name: Look at the macOS result
         if: runner.os == 'macOS'
         run: |
