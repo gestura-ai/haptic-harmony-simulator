@@ -7,14 +7,15 @@
 //! ../haptic-basic-firmware) — same requirement as building with the
 //! `device-core` feature at all.
 //!
-//! NOTE: the scenarios share the single global core instance and are
-//! stateful (sequence numbers, config), so all vectors run inside ONE test
-//! fn, in filename order, exactly like `run_conformance.sh`.
+//! Each scenario replays in a process of its own, exactly like
+//! `run_conformance.sh`: the core is a single global instance whose touches,
+//! motion and message numbers would otherwise carry over into the next one.
 
 #![cfg(feature = "device-core")]
 
 use haptic_harmony_simulation::device_core::DeviceCore;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 fn firmware_dir() -> PathBuf {
     std::env::var("GESTURA_FIRMWARE_DIR")
@@ -22,27 +23,38 @@ fn firmware_dir() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from("../haptic-basic-firmware"))
 }
 
-/// Renumbers `"message_id":"fw-N"` occurrences to start at fw-1, preserving
-/// order (see the comparison note in the test body).
-fn rebase_message_ids(text: &str) -> String {
-    const NEEDLE: &str = "\"message_id\":\"fw-";
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    let mut offset: Option<i64> = None;
-    while let Some(idx) = rest.find(NEEDLE) {
-        let after = idx + NEEDLE.len();
-        out.push_str(&rest[..after]);
-        rest = &rest[after..];
-        let digits_end = rest
-            .find(|c: char| !c.is_ascii_digit())
-            .unwrap_or(rest.len());
-        let n: i64 = rest[..digits_end].parse().expect("fw-N digits");
-        let base = *offset.get_or_insert(n - 1);
-        out.push_str(&(n - base).to_string());
-        rest = &rest[digits_end..];
-    }
-    out.push_str(rest);
-    out
+/// Runs `replay_one_scenario` in a fresh process and returns what it wrote.
+fn replay_in_own_process(scenario: &Path) -> String {
+    let output = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(scenario.file_stem().expect("scenario name"))
+        .with_extension("actual");
+    let run = Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", "replay_one_scenario", "--ignored"])
+        .env("REPLAY_SCENARIO", scenario)
+        .env("REPLAY_OUTPUT", &output)
+        .output()
+        .expect("start replay");
+    assert!(
+        run.status.success(),
+        "replay failed for {}:\n{}",
+        scenario.display(),
+        String::from_utf8_lossy(&run.stdout)
+    );
+    std::fs::read_to_string(&output).expect("read replay output")
+}
+
+#[test]
+#[ignore = "the child half of golden_vectors_match_firmware"]
+fn replay_one_scenario() {
+    let Some(path) = std::env::var_os("REPLAY_SCENARIO") else {
+        return;
+    };
+    let scenario = std::fs::read_to_string(path).expect("read scenario");
+    let actual = DeviceCore::global()
+        .replay_scenario(&scenario)
+        .expect("replay");
+    let output = std::env::var_os("REPLAY_OUTPUT").expect("REPLAY_OUTPUT");
+    std::fs::write(output, actual).expect("write replay output");
 }
 
 #[test]
@@ -66,10 +78,8 @@ fn golden_vectors_match_firmware() {
         vectors.display()
     );
 
-    let core = DeviceCore::global();
     for scenario_path in scenario_paths {
         let expected_path = scenario_path.with_extension("expected");
-        let scenario = std::fs::read_to_string(&scenario_path).expect("read scenario");
         // Windows checkouts may materialize the vectors with CRLF (git
         // autocrlf); the core always emits LF. Normalize before comparing —
         // line endings are checkout artifacts, not contract bytes.
@@ -77,27 +87,16 @@ fn golden_vectors_match_firmware() {
             .expect("read expected")
             .replace("\r\n", "\n");
 
-        let actual = core
-            .replay_scenario(&scenario)
-            .unwrap_or_else(|e| panic!("replay failed for {}: {e}", scenario_path.display()));
-
-        // The core's message-id counter (fw-N) is per-process bookkeeping:
-        // run_conformance.sh resets it by running each scenario in a fresh
-        // process, while this test replays all scenarios in one. Rebase the
-        // ids to start at fw-1 per scenario — ordering within a scenario is
-        // preserved exactly; everything else is compared byte-for-byte.
         assert_eq!(
-            rebase_message_ids(&actual),
-            rebase_message_ids(&expected),
+            replay_in_own_process(&scenario_path),
+            expected,
             "golden-vector mismatch for {} — the embedded core diverges from \
              the checked-in firmware vectors",
             scenario_path.display()
         );
     }
 
-    // Dynamic case from run_conformance.sh, run LAST in the same test fn (the
-    // core's message-id counter is global — a separate #[test] would race it
-    // and shift every golden's fw-N id): a waveform beyond the 1024-sample
+    // Dynamic case from run_conformance.sh: a waveform beyond the 1024-sample
     // device FIFO cap must be rejected with the exact firmware ack.
     {
         use base64::Engine as _;
@@ -107,7 +106,7 @@ fn golden_vectors_match_firmware() {
              \"data\":\"{data}\",\"sample_rate_hz\":8000,\"intensity\":1.0}}}}}}"
         );
 
-        let decode = core.decode_haptic(cmd.as_bytes());
+        let decode = DeviceCore::global().decode_haptic(cmd.as_bytes());
         assert!(decode.err != 0, "oversized waveform must be rejected");
         assert!(
             decode
