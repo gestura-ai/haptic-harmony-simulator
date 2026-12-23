@@ -50,6 +50,8 @@ The workflow fails immediately if:
    - signs every file with GitHub build provenance, which needs no secret, and checks each signature
    - creates a **draft** release with the version's section of `CHANGELOG.md`, saying what is signed and which platforms are left out
 
+To try a change to this workflow, run it on its branch: it builds and checks every package, and signs and drafts nothing.
+
 A person publishes the draft. The workflow never does, and it leaves a published release alone.
 
 ## Canonical release assets
