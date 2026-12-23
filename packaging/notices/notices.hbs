@@ -1,0 +1,15 @@
+Haptic Harmony Simulator includes the libraries below. Each keeps its own
+licence. The source of every one is at https://crates.io/crates/<name>/<version>.
+
+{{#each licenses}}
+================================================================================
+{{{name}}}
+
+Used by:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}{{#if crate.authors}} ({{#each crate.authors}}{{{this}}}{{#unless @last}}, {{/unless}}{{/each}}){{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

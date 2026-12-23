@@ -192,6 +192,20 @@ impl DeviceCore {
         unsafe { ffi::gdc_hid_enabled() != 0 }
     }
 
+    /// Forgets every touch, movement and setting so far, as a new ring would.
+    /// Message and gesture numbers carry on.
+    pub fn restart(&self) {
+        let mut now = self.state.lock().unwrap();
+        *now = 0;
+        unsafe {
+            ffi::gdc_set_time_ms(0);
+            ffi::gdc_init(Some(trampoline), std::ptr::null_mut());
+            let defaults = gestura_protocol::RingConfig::default().to_bytes();
+            ffi::gdc_write_config(defaults.as_ptr(), defaults.len());
+        }
+        PENDING.lock().unwrap().clear();
+    }
+
     /// Decodes a haptic command with the device's own parser; the returned
     /// ack is byte-exact with what the ring notifies.
     pub fn decode_haptic(&self, buf: &[u8]) -> HapticDecode {

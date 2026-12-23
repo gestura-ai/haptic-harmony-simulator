@@ -1,0 +1,32 @@
+{
+  "format": "gestura.device/1",
+  "id": "example.two_sizes",
+  "name": "Example with two sizes",
+  "kind": "button",
+  "vendor": "Example",
+  "model": "Two Sizes",
+  "hardware_revision": "1",
+  "firmware_version": "0",
+  "example": true,
+  "wire": { "protocol_version": "0.3.0", "max_mtu": 517 },
+  "gestures": ["tap"],
+  "controls": [{ "id": "button", "kind": "button" }],
+  "power": {
+    "source": "battery",
+    "capacity_mah": 10,
+    "curve_mv": [[0, 3300], [100, 4200]],
+    "loads_ua": { "active": 100, "idle": 10, "connected": 10, "idle_after_s": 30 },
+    "shutdown_mv": 3300
+  },
+  "options": [
+    {
+      "id": "size",
+      "title": "Size",
+      "default": "small",
+      "choices": [
+        { "id": "small", "title": "Small" },
+        { "id": "large", "title": "Large", "patch": { "power": { "capacity_mah": 30 } } }
+      ]
+    }
+  ]
+}

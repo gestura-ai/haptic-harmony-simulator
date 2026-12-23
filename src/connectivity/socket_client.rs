@@ -9,8 +9,8 @@ use tokio::sync::mpsc;
 
 use super::{Connection, ConnectionConfig, ConnectionState};
 use crate::protocol::{
-    HapticCommandPayload, ProtocolEnvelope, SemanticGestureEvent, SimulatorCommand, SimulatorEvent,
-    current_protocol_timestamp_ms,
+    DeviceCommand, DeviceEvent, ProtocolEnvelope, command_envelope, current_timestamp_ms,
+    event_envelope, gesture_from_legacy_parts, haptic_from_legacy_parts,
 };
 use crate::transport_adapters::SocketProtocolAdapter;
 
@@ -71,7 +71,7 @@ impl SocketClient {
 
         let auth_data = serde_json::json!({
             "device_type": "haptic_harmony_ring_sim",
-            "version": "0.1.0",
+            "version": env!("CARGO_PKG_VERSION"),
             "capabilities": ["gesture", "haptic", "mcp"]
         });
 
@@ -99,11 +99,11 @@ impl SocketClient {
 
     /// Send a gesture event to gestura.app
     pub async fn send_gesture(&self, gesture_type: &str, data: serde_json::Value) -> Result<()> {
-        let timestamp_ms = current_protocol_timestamp_ms();
-        let protocol_event = ProtocolEnvelope::event(
+        let timestamp_ms = current_timestamp_ms();
+        let protocol_event = event_envelope(
             0,
             timestamp_ms,
-            SimulatorEvent::Gesture(SemanticGestureEvent::from_legacy_parts(
+            DeviceEvent::Gesture(gesture_from_legacy_parts(
                 gesture_type,
                 &data,
                 timestamp_ms,
@@ -128,11 +128,9 @@ impl SocketClient {
 
     /// Send a haptic feedback request
     pub async fn send_haptic_request(&self, pattern: &str, intensity: f32) -> Result<()> {
-        let protocol_command = ProtocolEnvelope::command_now(
+        let protocol_command = command_envelope(
             0,
-            SimulatorCommand::Haptic(HapticCommandPayload::from_legacy_parts(
-                pattern, intensity, 0,
-            )),
+            DeviceCommand::Haptic(haptic_from_legacy_parts(pattern, intensity, 0)),
         );
 
         let message = GesturaMessage {
@@ -152,7 +150,7 @@ impl SocketClient {
     }
 
     /// Send a shared protocol event to gestura.app.
-    pub async fn send_protocol_event(&self, event: ProtocolEnvelope<SimulatorEvent>) -> Result<()> {
+    pub async fn send_protocol_event(&self, event: ProtocolEnvelope<DeviceEvent>) -> Result<()> {
         let adapter = SocketProtocolAdapter::new(self.session_id.clone());
         let message = adapter.project_event(&event)?;
 
@@ -162,7 +160,7 @@ impl SocketClient {
     /// Send a shared protocol command to gestura.app.
     pub async fn send_protocol_command(
         &self,
-        command: ProtocolEnvelope<SimulatorCommand>,
+        command: ProtocolEnvelope<DeviceCommand>,
     ) -> Result<()> {
         let adapter = SocketProtocolAdapter::new(self.session_id.clone());
         let message = adapter.project_command(&command)?;

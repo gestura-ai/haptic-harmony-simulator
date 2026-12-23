@@ -1,5 +1,10 @@
 name: Release
 
+# Builds, signs and checks the installers, and leaves a draft release for a
+# person to publish. Every file gets GitHub's build provenance. An installer
+# for macOS or Windows is only built when its signing secrets are set, so none
+# goes out unsigned.
+
 on:
   push:
     tags:
@@ -7,12 +12,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to publish (for example v0.1.0)'
+        description: 'Tag of the release to prepare (for example v0.2.0)'
         required: true
-        default: 'v0.1.0'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.workflow }}-${{ github.event.inputs.tag || github.ref_name }}
@@ -24,11 +28,14 @@ env:
 jobs:
   prepare:
     name: Prepare release metadata
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
+      published: ${{ steps.release.outputs.published }}
+      packages: ${{ steps.packages.outputs.packages }}
+      left_out: ${{ steps.packages.outputs.left_out }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -62,6 +69,7 @@ jobs:
           if tag != f'v{cargo_version}':
               raise SystemExit(f'Tag {tag} does not match project version v{cargo_version}')
           PY
+          python3 scripts/changelog_section.py "${TAG#v}" > /dev/null
 
           PRERELEASE=false
           if [[ "$TAG" == *-* ]]; then
@@ -72,9 +80,33 @@ jobs:
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
 
+      # Publishing a draft makes its tag, which starts this workflow again.
+      - name: Leave a published release alone
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          echo "published=$([[ $draft == false ]] && echo true || echo false)" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Choose what can be signed
+        id: packages
+        env:
+          HAS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
+          HAS_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
+          HAS_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY != '' }}
+          HAS_APPLE_ID: ${{ secrets.APPLE_ID != '' }}
+          HAS_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD != '' }}
+          HAS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
+          HAS_WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
+          HAS_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD != '' }}
+        run: python3 scripts/release_packages.py
+
   validate:
     name: Validate ${{ matrix.label }} release surface
     needs: prepare
+    if: needs.prepare.outputs.published == 'false'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -86,7 +118,7 @@ jobs:
           - runner: windows-latest
             label: Windows
             platform: windows
-          - runner: macos-13
+          - runner: macos-15
             label: macOS
             platform: macos
     steps:
@@ -163,38 +195,40 @@ jobs:
         if: matrix.platform == 'linux'
         run: cargo clippy --all-targets --no-default-features --features cli-only,tauri-gui,linux-ble -- -D warnings
 
+  notices:
+    name: Third-party notices
+    needs: prepare
+    if: needs.prepare.outputs.published != 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Write the notices
+        run: |
+          cargo install cargo-about --locked --version 0.9.3 --features cli
+          cargo about generate --locked --fail -c packaging/notices/about.toml \
+            --no-default-features --features tauri-gui \
+            packaging/notices/notices.hbs -o THIRD_PARTY_NOTICES.txt
+          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" RUST_LIBRARY_NOTICES.html
+
+      - name: Upload the notices
+        uses: actions/upload-artifact@v4
+        with:
+          name: notices
+          path: '*_NOTICES.*'
+
   package:
     name: Package ${{ matrix.display_name }}
-    needs: [prepare, validate]
+    needs: [prepare, validate, notices]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-22.04
-            platform: linux
-            display_name: Linux x64
-            target: x86_64-unknown-linux-gnu
-            arch: x64
-            bundles: appimage,deb,rpm
-          - runner: windows-latest
-            platform: windows
-            display_name: Windows x64
-            target: x86_64-pc-windows-msvc
-            arch: x64
-            bundles: nsis,msi
-          - runner: macos-13
-            platform: macos
-            display_name: macOS x64
-            target: x86_64-apple-darwin
-            arch: x64
-            bundles: dmg
-          - runner: macos-14
-            platform: macos
-            display_name: macOS arm64
-            target: aarch64-apple-darwin
-            arch: arm64
-            bundles: dmg
+        include: ${{ fromJSON(needs.prepare.outputs.packages) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -314,13 +348,29 @@ jobs:
           $config.bundle.windows.certificateThumbprint = $env:WINDOWS_CERTIFICATE_THUMBPRINT
           $config | ConvertTo-Json -Depth 100 | Set-Content tauri.conf.json
 
+      - name: Download the third-party notices
+        uses: actions/download-artifact@v4
+        with:
+          name: notices
+
       - name: Build signed Tauri bundles
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-        run: tauri build --target ${{ matrix.target }} --features tauri-gui --bundles ${{ matrix.bundles }} -- --no-default-features
+        run: tauri build --config packaging/notices/release.conf.json --target ${{ matrix.target }} --features tauri-gui --bundles ${{ matrix.bundles }} -- --no-default-features
+
+      # Tauri signs the app and its disk image. The program that goes in the
+      # command-line archive needs its own signature.
+      - name: Sign the macOS command-line program
+        if: matrix.platform == 'macos'
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          program=target/${{ matrix.target }}/release/haptic-harmony-simulation
+          codesign --force --options runtime --timestamp --entitlements entitlements.plist --sign "$APPLE_SIGNING_IDENTITY" "$program"
+          codesign --verify --strict --verbose=2 "$program"
 
       - name: Verify macOS signatures
         if: matrix.platform == 'macos'
@@ -333,6 +383,7 @@ jobs:
           test -n "$DMG_PATH"
 
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          xcrun stapler validate "$APP_PATH"
           codesign --verify --verbose=2 "$DMG_PATH"
           spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG_PATH"
 
@@ -343,6 +394,8 @@ jobs:
           $nsis = Get-ChildItem -Path target -Recurse -Filter *.exe | Where-Object { $_.FullName -match '\\bundle\\nsis\\' } | Select-Object -First 1
           $msi = Get-ChildItem -Path target -Recurse -Filter *.msi | Where-Object { $_.FullName -match '\\bundle\\(msi|wix)\\' } | Select-Object -First 1
 
+          $program = Get-AuthenticodeSignature -FilePath 'target\${{ matrix.target }}\release\haptic-harmony-simulation.exe'
+
           if (-not $nsis) { throw 'NSIS installer was not produced.' }
           if (-not $msi) { throw 'MSI installer was not produced.' }
 
@@ -350,14 +403,20 @@ jobs:
           $msiSig = Get-AuthenticodeSignature -FilePath $msi.FullName
 
           if ($nsisSig.Status -ne 'Valid') { throw "NSIS signature is $($nsisSig.Status): $($nsisSig.StatusMessage)" }
+          if ($program.Status -ne 'Valid') { throw "Program signature is $($program.Status): $($program.StatusMessage)" }
           if ($msiSig.Status -ne 'Valid') { throw "MSI signature is $($msiSig.Status): $($msiSig.StatusMessage)" }
 
       - name: Verify Linux bundles
         if: matrix.platform == 'linux'
         run: |
           set -euo pipefail
-          find target -path '*/bundle/*' -name '*.AppImage' -type f | head -1 >/dev/null
-          find target -path '*/bundle/*' -name '*.deb' -type f | head -1 >/dev/null
+          deb=$(find target -path '*/bundle/*' -name '*.deb' -type f)
+          rpm=$(find target -path '*/bundle/*' -name '*.rpm' -type f)
+          test -n "$deb" && test -n "$rpm"
+          for file in LICENSE NOTICE THIRD_PARTY_NOTICES.txt RUST_LIBRARY_NOTICES.html; do
+            dpkg -c "$deb" | grep "/$file$"
+            rpm -qlp "$rpm" | grep "/$file$"
+          done
 
       - name: Collect release assets
         run: |
@@ -373,11 +432,23 @@ jobs:
           name: release-${{ matrix.platform }}-${{ matrix.arch }}
           path: dist/release/${{ matrix.platform }}-${{ matrix.arch }}
 
-  publish:
-    name: Publish GitHub release
+  draft:
+    name: Sign and draft the GitHub release
     needs: [prepare, package]
-    runs-on: ubuntu-22.04
+    # Releases come from main. A run on another branch only tries the build.
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download packaged artifacts
         uses: actions/download-artifact@v4
         with:
@@ -389,30 +460,46 @@ jobs:
         run: |
           set -euo pipefail
           cd dist/release
-          sha256sum * > haptic-harmony-simulation-SHA256SUMS.txt
-          ls -la
+          sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS haptic-harmony-simulation-SHA256SUMS.txt
+          cat haptic-harmony-simulation-SHA256SUMS.txt
 
-      - name: Create or update GitHub release
+      - name: Sign build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/release/*'
+
+      - name: Check every provenance signature
+        run: |
+          for file in dist/release/*; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
+
+      - name: Draft GitHub release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.prepare.outputs.tag }}
+          LEFT_OUT: ${{ needs.prepare.outputs.left_out }}
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
         run: |
           set -euo pipefail
-
-          title="Haptic Harmony Simulator ${TAG}"
-          mapfile -t assets < <(find dist/release -maxdepth 1 -type f | sort)
-
-          prerelease_flag=()
-          if [[ "$PRERELEASE" == "true" ]]; then
-            prerelease_flag+=(--prerelease)
+          {
+            python3 scripts/changelog_section.py "${TAG#v}"
+            printf '\n## Signatures\n\n'
+            printf 'Every file here is signed with GitHub build provenance, which shows that this repository built it from commit %s. Check one with:\n\n' "$GITHUB_SHA"
+            printf '```bash\ngh attestation verify <file> --repo %s\n```\n' "$GITHUB_REPOSITORY"
+            if compgen -G 'dist/release/*macos*' > /dev/null; then
+              printf '\nThe macOS files are also signed with Gestura AI'"'"'s Apple certificate, and the app is notarized by Apple.\n'
+            fi
+            if compgen -G 'dist/release/*windows*' > /dev/null; then
+              printf '\nThe Windows files are also signed with Gestura AI'"'"'s Windows certificate.\n'
+            fi
+            if [[ -n "$LEFT_OUT" ]]; then
+              printf '\nThis release has no files for %s.\n' "$LEFT_OUT"
+            fi
+          } > notes.md
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release delete "$TAG" --yes
           fi
-
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${assets[@]}" --clobber
-          else
-            gh release create "$TAG" "${assets[@]}" \
-              --title "$title" \
-              --generate-notes \
-              "${prerelease_flag[@]}"
-          fi
+          args=(--draft --title "Haptic Harmony Simulator $TAG" --notes-file notes.md --target "$GITHUB_SHA")
+          [[ "$PRERELEASE" == true ]] && args+=(--prerelease)
+          gh release create "$TAG" dist/release/* "${args[@]}"

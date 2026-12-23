@@ -23,14 +23,15 @@ done
 
 grep -q "tags:" .github/workflows/release.yml || fail "release.yml is not tag-driven"
 grep -q "workflow_dispatch:" .github/workflows/release.yml || fail "release.yml is missing workflow_dispatch"
-grep -q "Publish GitHub release" .github/workflows/release.yml || fail "release.yml is missing final release publication"
+grep -q -- "--draft" .github/workflows/release.yml || fail "release.yml does not leave a draft release"
+grep -q "actions/attest-build-provenance" .github/workflows/release.yml || fail "release.yml does not sign build provenance"
 grep -q "actions/upload-artifact@v4" .github/workflows/release.yml || fail "release.yml is missing artifact upload"
 grep -q "actions/download-artifact@v4" .github/workflows/release.yml || fail "release.yml is missing artifact download"
 grep -q "APPLE_CERTIFICATE" .github/workflows/release.yml || fail "release.yml is missing macOS signing secrets"
 grep -q "WINDOWS_CERTIFICATE" .github/workflows/release.yml || fail "release.yml is missing Windows signing secrets"
 grep -q "codesign --verify" .github/workflows/release.yml || fail "release.yml is missing macOS signature verification"
 grep -q "Get-AuthenticodeSignature" .github/workflows/release.yml || fail "release.yml is missing Windows signature verification"
-ok "release.yml includes tag gating, packaging, signing, and release publication"
+ok "release.yml includes tag gating, packaging, signing, and a draft release"
 
 grep -q "types:" .github/workflows/package-managers.yml || fail "package-managers.yml is missing release trigger configuration"
 grep -q "published" .github/workflows/package-managers.yml || fail "package-managers.yml is not wired to published releases"

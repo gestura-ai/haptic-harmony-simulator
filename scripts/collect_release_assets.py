@@ -10,6 +10,9 @@ import tarfile
 import zipfile
 from pathlib import Path
 
+# Go with every program. The release workflow writes the last two.
+NOTICES = [Path("LICENSE"), Path("NOTICE"), Path("THIRD_PARTY_NOTICES.txt"), Path("RUST_LIBRARY_NOTICES.html")]
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
@@ -52,11 +55,13 @@ def package_cli_binary(platform: str, arch: str, target: str, output_dir: Path) 
     if platform == "windows":
         archive_path = output_dir / f"haptic-harmony-simulation-cli-{platform}-{arch}.zip"
         with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.write(binary, arcname=binary.name)
+            for path in [binary, *NOTICES]:
+                archive.write(path, arcname=path.name)
     else:
         archive_path = output_dir / f"haptic-harmony-simulation-cli-{platform}-{arch}.tar.gz"
         with tarfile.open(archive_path, "w:gz") as archive:
-            archive.add(binary, arcname=binary.name)
+            for path in [binary, *NOTICES]:
+                archive.add(path, arcname=path.name)
 
 
 def main() -> int:
@@ -71,7 +76,6 @@ def main() -> int:
         require_copy(roots, ["nsis/*.exe"], output_dir / f"haptic-harmony-simulation-windows-{args.arch}.exe")
         require_copy(roots, ["msi/*.msi", "wix/*.msi"], output_dir / f"haptic-harmony-simulation-windows-{args.arch}.msi")
     else:
-        require_copy(roots, ["appimage/*.AppImage", "appimage/*.appimage"], output_dir / f"haptic-harmony-simulation-linux-{args.arch}.AppImage")
         require_copy(roots, ["deb/*.deb"], output_dir / f"haptic-harmony-simulation-linux-{args.arch}.deb")
         rpm = find_first(["rpm/*.rpm"], roots)
         if rpm is not None:

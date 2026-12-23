@@ -41,20 +41,13 @@ Before a GitHub release is created, the tag workflow now requires:
 4. Normalized release artifact collection and SHA256 manifest generation.
 5. Successful upload of packaged assets to the GitHub release page.
 
-### Operator trust-state controls
+### Trust and refusals
 
-- `discovered`: visible but not trusted for privileged commands
-- `bonded`: paired but still not trusted for privileged commands
-- `enrolled`: trusted for privileged commands
-- `attested`: stronger trusted identity
-- `revoked`: fail closed for privileged commands until explicitly restored
-
-### Degraded-mode gates
-
-- `low_battery`: blocks privileged commands
-- `sensor_fault`: blocks privileged commands
-- `firmware_mismatch`: blocks privileged commands
-- `operator_blocked`: blocks privileged commands
+Like the ring, the simulator plays haptics for any bonded host, and pairs a
+host when it first needs to be. `--manual-pairing` waits for you to pair it.
+`--strict` brings back the simulator's older, stricter rule, which no device
+follows: haptics also need the host enrolled, no low battery, no sensor fault,
+and no revocation.
 
 ### Release operator checklist
 
