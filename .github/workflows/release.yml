@@ -14,6 +14,10 @@ on:
       tag:
         description: 'Tag of the release to prepare (for example v0.2.0)'
         required: true
+      sign_windows:
+        description: 'Build the Windows installers. Each file signed counts against the SSL.com plan'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -95,12 +99,16 @@ jobs:
         env:
           HAS_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
           HAS_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
-          HAS_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY != '' }}
-          HAS_APPLE_ID: ${{ secrets.APPLE_ID != '' }}
+          HAS_APPLE_SIGNING_IDENTITY: ${{ (vars.APPLE_SIGNING_IDENTITY || secrets.APPLE_SIGNING_IDENTITY) != '' }}
+          HAS_APPLE_ID: ${{ (vars.APPLE_ID || secrets.APPLE_ID) != '' }}
           HAS_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD != '' }}
-          HAS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
-          HAS_WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE != '' }}
-          HAS_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD != '' }}
+          HAS_APPLE_TEAM_ID: ${{ (vars.APPLE_TEAM_ID || secrets.APPLE_TEAM_ID) != '' }}
+          HAS_ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME != '' }}
+          HAS_ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD != '' }}
+          HAS_ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID != '' }}
+          HAS_ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET != '' }}
+          SIGN_WINDOWS: ${{ inputs.sign_windows || false }}
+          ON_MAIN: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
         run: python3 scripts/release_packages.py
 
   validate:
@@ -288,10 +296,10 @@ jobs:
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY || secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ vars.APPLE_ID || secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID || secrets.APPLE_TEAM_ID }}
         run: |
           for secret_name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             if [[ -z "${!secret_name:-}" ]]; then
@@ -307,47 +315,20 @@ jobs:
           p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
           p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
 
-      - name: Require Windows signing secrets
+      - name: Set up Java for Windows signing
         if: matrix.platform == 'windows'
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE) -or [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD)) {
-            throw 'Missing WINDOWS_CERTIFICATE or WINDOWS_CERTIFICATE_PASSWORD secret.'
-          }
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
 
-      - name: Import Windows signing certificate
+      - name: Download the Windows signing tool
         if: matrix.platform == 'windows'
-        id: windows_cert
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        shell: bash
         run: |
-          New-Item -ItemType Directory -Force -Path certificate | Out-Null
-          Set-Content -Path certificate\tempCert.txt -Value $env:WINDOWS_CERTIFICATE
-          certutil -decode certificate\tempCert.txt certificate\certificate.pfx | Out-Null
-          Remove-Item certificate\tempCert.txt
-
-          $password = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
-          $imported = Import-PfxCertificate -FilePath certificate\certificate.pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
-          if (-not $imported) {
-            throw 'Failed to import Windows signing certificate.'
-          }
-
-          "thumbprint=$($imported.Thumbprint)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-
-      - name: Patch Windows Tauri signing thumbprint
-        if: matrix.platform == 'windows'
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE_THUMBPRINT: ${{ steps.windows_cert.outputs.thumbprint }}
-        run: |
-          $config = Get-Content tauri.conf.json -Raw | ConvertFrom-Json
-          $config.bundle.windows.certificateThumbprint = $env:WINDOWS_CERTIFICATE_THUMBPRINT
-          $config | ConvertTo-Json -Depth 100 | Set-Content tauri.conf.json
+          curl -fsSL -o "$RUNNER_TEMP/jsign.jar" https://github.com/ebourg/jsign/releases/download/7.1/jsign-7.1.jar
+          echo "cfb48b07fdd2ee199bfc9e71d8dccdde67a799c4793602e446c7a101be62b3c4 *$RUNNER_TEMP/jsign.jar" | sha256sum --check
+          echo "JSIGN_JAR=$RUNNER_TEMP/jsign.jar" >> "$GITHUB_ENV"
 
       - name: Download the third-party notices
         uses: actions/download-artifact@v4
@@ -356,18 +337,22 @@ jobs:
 
       - name: Build signed Tauri bundles
         env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_ID: ${{ vars.APPLE_ID || secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-        run: tauri build --config packaging/notices/release.conf.json --target ${{ matrix.target }} --features tauri-gui --bundles ${{ matrix.bundles }} -- --no-default-features
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID || secrets.APPLE_TEAM_ID }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY || secrets.APPLE_SIGNING_IDENTITY }}
+          ESIGNER_USERNAME: ${{ matrix.platform == 'windows' && secrets.ESIGNER_USERNAME || '' }}
+          ESIGNER_PASSWORD: ${{ matrix.platform == 'windows' && secrets.ESIGNER_PASSWORD || '' }}
+          ESIGNER_CREDENTIAL_ID: ${{ matrix.platform == 'windows' && secrets.ESIGNER_CREDENTIAL_ID || '' }}
+          ESIGNER_TOTP_SECRET: ${{ matrix.platform == 'windows' && secrets.ESIGNER_TOTP_SECRET || '' }}
+        run: tauri build --config packaging/notices/release.conf.json ${{ matrix.signing }} --target ${{ matrix.target }} --features tauri-gui --bundles ${{ matrix.bundles }} -- --no-default-features
 
       # Tauri signs the app and its disk image. The program that goes in the
       # command-line archive needs its own signature.
       - name: Sign the macOS command-line program
         if: matrix.platform == 'macos'
         env:
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY || secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           program=target/${{ matrix.target }}/release/haptic-harmony-simulation
           codesign --force --options runtime --timestamp --entitlements entitlements.plist --sign "$APPLE_SIGNING_IDENTITY" "$program"

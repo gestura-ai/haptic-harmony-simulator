@@ -28,7 +28,7 @@ grep -q "actions/attest-build-provenance" .github/workflows/release.yml || fail 
 grep -q "actions/upload-artifact@v4" .github/workflows/release.yml || fail "release.yml is missing artifact upload"
 grep -q "actions/download-artifact@v4" .github/workflows/release.yml || fail "release.yml is missing artifact download"
 grep -q "APPLE_CERTIFICATE" .github/workflows/release.yml || fail "release.yml is missing macOS signing secrets"
-grep -q "WINDOWS_CERTIFICATE" .github/workflows/release.yml || fail "release.yml is missing Windows signing secrets"
+grep -q "ESIGNER_USERNAME" .github/workflows/release.yml || fail "release.yml is missing Windows signing secrets"
 grep -q "codesign --verify" .github/workflows/release.yml || fail "release.yml is missing macOS signature verification"
 grep -q "Get-AuthenticodeSignature" .github/workflows/release.yml || fail "release.yml is missing Windows signature verification"
 ok "release.yml includes tag gating, packaging, signing, and a draft release"
