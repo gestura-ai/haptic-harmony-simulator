@@ -57,6 +57,8 @@ Add these secrets to your GitHub repository (**Settings** → **Secrets and vari
 | `APPLE_PASSWORD` | App-specific password | `abcd-efgh-ijkl-mnop` |
 | `APPLE_TEAM_ID` | Your Apple Developer Team ID | `ABC123DEF4` |
 
+`APPLE_SIGNING_IDENTITY`, `APPLE_ID` and `APPLE_TEAM_ID` can be secrets or plain repository or organization variables. The build passes all three on as secrets, so its log hides them.
+
 ### 4. Get Required Values
 
 #### Base64 Encode Certificate
