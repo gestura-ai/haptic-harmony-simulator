@@ -1,8 +1,5 @@
 //! Integration tests for the Gestura Ring Simulation Kit
 
-use haptic_harmony_simulation::BlePeripheral;
-use haptic_harmony_simulation::ConnectionConfig;
-use haptic_harmony_simulation::ble_peripheral::{BleGestureData, HapticCommand, ring_uuids};
 use haptic_harmony_simulation::emulator::*;
 use haptic_harmony_simulation::feedback::*;
 use haptic_harmony_simulation::mcp_mock::*;
@@ -252,73 +249,9 @@ async fn test_deterministic_scenario_compiles_stable_sequences() {
     assert_eq!(compiled[2].timestamp_ms, 200);
 
     match &compiled[1].payload {
-        SimulatorEvent::Gesture(event) => assert_eq!(event.gesture, SemanticGesture::Tap),
+        DeviceEvent::Gesture(event) => assert_eq!(event.gesture, SemanticGesture::Tap),
         other => panic!("Expected gesture event, got {other:?}"),
     }
-}
-
-#[tokio::test]
-async fn test_ble_gesture_data_embeds_protocol_event() {
-    let gesture = GestureEvent {
-        gesture_type: GestureType::Slide {
-            direction: SlideDirection::Left,
-        },
-        timestamp: tokio::time::Instant::now(),
-        confidence: 0.91,
-    };
-
-    let ble_gesture = BleGestureData::from_gesture_event(&gesture, 7)
-        .expect("BLE gesture conversion should succeed");
-    let embedded: ProtocolEnvelope<SimulatorEvent> =
-        serde_json::from_slice(&ble_gesture.data).expect("embedded protocol JSON should decode");
-
-    assert_eq!(embedded.sequence, 7);
-
-    match embedded.payload {
-        SimulatorEvent::Gesture(event) => match event.gesture {
-            SemanticGesture::Slide { direction } => {
-                assert_eq!(direction, SemanticSlideDirection::Left)
-            }
-            other => panic!("Expected slide gesture, got {other:?}"),
-        },
-        other => panic!("Expected embedded gesture event, got {other:?}"),
-    }
-}
-
-#[tokio::test]
-async fn test_haptic_command_protocol_round_trip() {
-    let command = HapticCommand {
-        pattern: "tick".to_string(),
-        intensity: 0.8,
-        duration_ms: 300,
-    };
-
-    let encoded = serde_json::to_vec(&command.to_protocol_envelope(11))
-        .expect("protocol encoding should succeed");
-    let decoded =
-        HapticCommand::try_from_protocol_bytes(&encoded).expect("protocol decoding should succeed");
-
-    assert_eq!(decoded.pattern, "tick");
-    assert_eq!(decoded.duration_ms, 100);
-    assert_eq!(decoded.intensity, 1.0);
-}
-
-#[tokio::test]
-async fn test_haptic_command_v0_1_legacy_names_map_to_ratified_vocabulary() {
-    // v0.1.0 peers may still say "notify"/"success"; they must round-trip
-    // into the ratified v0.2.0 vocabulary (notify→tick, success→confirm).
-    let command = HapticCommand {
-        pattern: "notify".to_string(),
-        intensity: 0.8,
-        duration_ms: 300,
-    };
-
-    let encoded = serde_json::to_vec(&command.to_protocol_envelope(12))
-        .expect("protocol encoding should succeed");
-    let decoded =
-        HapticCommand::try_from_protocol_bytes(&encoded).expect("protocol decoding should succeed");
-
-    assert_eq!(decoded.pattern, "tick");
 }
 
 #[tokio::test]
@@ -327,10 +260,10 @@ async fn test_mcp_protocol_projection_uses_notification_channel() {
     let mut server = McpMockServer::new(config);
     server.start().await.expect("server should start");
 
-    let event = ProtocolEnvelope::event(
+    let event = event_envelope(
         1,
         42,
-        SimulatorEvent::Gesture(SemanticGestureEvent {
+        DeviceEvent::Gesture(SemanticGestureEvent {
             gesture: SemanticGesture::Tap,
             confidence: 0.99,
             timestamp_ms: 42,
@@ -363,10 +296,10 @@ async fn test_mcp_protocol_projection_uses_notification_channel() {
 
 #[tokio::test]
 async fn test_adapter_hub_projects_same_event_across_ble_socket_and_mcp() {
-    let event = ProtocolEnvelope::event(
+    let event = event_envelope(
         4,
         250,
-        SimulatorEvent::Gesture(SemanticGestureEvent {
+        DeviceEvent::Gesture(SemanticGestureEvent {
             gesture: SemanticGesture::DoubleTap,
             confidence: 0.97,
             timestamp_ms: 250,
@@ -378,15 +311,16 @@ async fn test_adapter_hub_projects_same_event_across_ble_socket_and_mcp() {
         .fan_out_event(&event)
         .expect("projection should succeed");
 
-    let ble_payload: BleGestureData =
+    // The envelope itself, as the ring sends it.
+    let ble_event: ProtocolEnvelope<DeviceEvent> =
         serde_json::from_slice(&projection.ble.payload).expect("BLE payload should decode");
     assert_eq!(
         projection.ble.characteristic_uuid,
         ring_uuids::GESTURE_EVENT_UUID
     );
-    assert_eq!(ble_payload.gesture_type, "double_tap");
+    assert_eq!(ble_event, event);
 
-    let socket_event: ProtocolEnvelope<SimulatorEvent> =
+    let socket_event: ProtocolEnvelope<DeviceEvent> =
         serde_json::from_value(projection.socket.data.clone())
             .expect("socket message should contain protocol envelope");
     assert_eq!(socket_event.sequence, 4);
@@ -398,266 +332,6 @@ async fn test_adapter_hub_projects_same_event_across_ble_socket_and_mcp() {
         }
         other => panic!("expected MCP notification, got {other:?}"),
     }
-}
-
-#[tokio::test]
-async fn test_single_connection_second_central_rejected() {
-    // Fidelity item 8: BT_MAX_CONN=1 parity — a second central is refused
-    // while one is connected.
-    let peripheral =
-        BlePeripheral::new(ConnectionConfig::default()).expect("peripheral should init");
-    peripheral
-        .simulate_client_connection()
-        .await
-        .expect("first central connects");
-    let error = peripheral
-        .simulate_client_connection()
-        .await
-        .expect_err("second central must be rejected (single-connection)");
-    assert!(error.to_string().contains("single-connection"));
-}
-
-#[tokio::test]
-async fn test_trust_resets_to_discovered_on_disconnect() {
-    // Fidelity item 8: firmware drops trust to UNTRUSTED on every disconnect.
-    let mut peripheral =
-        BlePeripheral::new(ConnectionConfig::default()).expect("peripheral should init");
-    peripheral
-        .simulate_client_connection()
-        .await
-        .expect("central connects");
-    peripheral
-        .transition_trust_state(TrustState::Enrolled)
-        .await
-        .expect("trust transition");
-
-    peripheral
-        .stop_advertising()
-        .await
-        .expect("stop advertising drops the link");
-
-    assert_eq!(
-        peripheral.get_safety_policy().await.trust_state,
-        TrustState::Discovered,
-        "trust must reset to discovered when the link drops"
-    );
-}
-
-#[tokio::test]
-async fn test_strict_transport_mtu_gate_and_long_write_assembly() {
-    // Fidelity item 7 (2026-07-08 review): with strict transport on and an
-    // un-negotiated MTU (23), direct writes above MTU-3 are rejected like
-    // real hardware — the GATT prepared-write (long write) path must be used.
-    let peripheral =
-        BlePeripheral::new(ConnectionConfig::default()).expect("BLE peripheral should initialize");
-    peripheral
-        .transition_trust_state(TrustState::Enrolled)
-        .await
-        .expect("trust state transition should succeed");
-    peripheral.set_strict_transport(true).await;
-
-    // A real haptic command envelope is far larger than 20 B.
-    let command = serde_json::to_vec(&ProtocolEnvelope::command_now(
-        5,
-        SimulatorCommand::Haptic(HapticCommandPayload {
-            pattern: SemanticHapticPattern::Tick,
-        }),
-    ))
-    .expect("serialize haptic envelope");
-    assert!(command.len() > 20);
-
-    let error = peripheral
-        .write_characteristic(ring_uuids::HAPTIC_COMMAND_UUID, command.clone())
-        .await
-        .expect_err("oversized direct write must be rejected in strict mode");
-    assert!(error.to_string().contains("exceeds ATT payload"));
-
-    // Assemble it as a long write: contiguous chunks within MTU-5.
-    let mut offset = 0;
-    for chunk in command.chunks(18) {
-        peripheral
-            .prepare_write(ring_uuids::HAPTIC_COMMAND_UUID, offset, chunk)
-            .await
-            .expect("contiguous prepared write should queue");
-        offset += chunk.len();
-    }
-    peripheral
-        .execute_write(ring_uuids::HAPTIC_COMMAND_UUID)
-        .await
-        .expect("assembled long write should decode and execute");
-
-    // Non-contiguous offsets are rejected and clear the queue, like ATT.
-    peripheral
-        .prepare_write(ring_uuids::HAPTIC_COMMAND_UUID, 7, b"x")
-        .await
-        .expect_err("non-contiguous prepared write must be rejected");
-
-    // After negotiating a firmware-sized MTU, direct writes fit again.
-    let mtu = peripheral.negotiate_mtu(498).await;
-    assert_eq!(mtu, 498);
-    peripheral
-        .write_characteristic(ring_uuids::HAPTIC_COMMAND_UUID, command)
-        .await
-        .expect("write fits after MTU negotiation");
-}
-
-#[tokio::test]
-async fn test_config_read_is_trust_gated_and_round_trips() {
-    // Readable-C2 (ratified 2026-07-08): reads are trust-gated like writes,
-    // return the seeded defaults, and reflect subsequent writes so hosts can
-    // read-modify-write instead of clobbering config. (Simulator gates at
-    // Enrolled — reference-stricter than the bonded device guarantee.)
-    let peripheral =
-        BlePeripheral::new(ConnectionConfig::default()).expect("BLE peripheral should initialize");
-
-    peripheral
-        .read_characteristic(ring_uuids::CONFIG_UUID)
-        .await
-        .expect_err("default (Discovered) trust must deny config reads");
-    peripheral
-        .write_characteristic(ring_uuids::CONFIG_UUID, vec![0x01, 0x01, 0x01, 0x01])
-        .await
-        .expect_err("default (Discovered) trust must deny config writes");
-
-    peripheral
-        .transition_trust_state(TrustState::Enrolled)
-        .await
-        .expect("trust state transition should succeed");
-
-    // The denied write must NOT have persisted — first read returns defaults.
-    let defaults = peripheral
-        .read_characteristic(ring_uuids::CONFIG_UUID)
-        .await
-        .expect("enrolled device must allow config reads");
-    assert_eq!(defaults, vec![0x80, 0x00, 0xFF, 0x01]);
-
-    peripheral
-        .write_characteristic(ring_uuids::CONFIG_UUID, vec![0x2A, 0x01, 0x0F, 0x00])
-        .await
-        .expect("enrolled device must allow config writes");
-    let read_back = peripheral
-        .read_characteristic(ring_uuids::CONFIG_UUID)
-        .await
-        .expect("config read after write should succeed");
-    assert_eq!(read_back, vec![0x2A, 0x01, 0x0F, 0x00]);
-
-    // Partial-update semantics (2026-07-07 firmware note): a shorter write
-    // leaves trailing bytes unchanged, so omitting byte 3 (HID) must not
-    // drop the stored HID state (0x00 from the write above) that a
-    // readable-C2 read would later expose.
-    peripheral
-        .write_characteristic(ring_uuids::CONFIG_UUID, vec![0x55, 0x00, 0xF0])
-        .await
-        .expect("enrolled device must allow partial config writes");
-    let read_back = peripheral
-        .read_characteristic(ring_uuids::CONFIG_UUID)
-        .await
-        .expect("config read after partial write should succeed");
-    assert_eq!(read_back, vec![0x55, 0x00, 0xF0, 0x00]);
-}
-
-#[tokio::test]
-async fn test_raw_sensor_stream_subscription_is_trust_gated() {
-    // C3 raw sensor stream (approved 2026-07-02): privacy-sensitive, so
-    // subscription requires Bonded trust or better — denied at the default
-    // Discovered state, allowed once bonded.
-    let peripheral =
-        BlePeripheral::new(ConnectionConfig::default()).expect("BLE peripheral should initialize");
-
-    let error = peripheral
-        .subscribe_characteristic(ring_uuids::RAW_SENSOR_STREAM_UUID, "client-a".to_string())
-        .await
-        .expect_err("default (Discovered) trust must deny raw-stream subscription");
-    assert!(
-        error
-            .to_string()
-            .contains("device must be bonded before sensitive diagnostics are exposed")
-    );
-
-    peripheral
-        .transition_trust_state(TrustState::Bonded)
-        .await
-        .expect("trust state transition should succeed");
-
-    peripheral
-        .subscribe_characteristic(ring_uuids::RAW_SENSOR_STREAM_UUID, "client-a".to_string())
-        .await
-        .expect("bonded device may subscribe to the raw sensor stream");
-}
-
-#[tokio::test]
-async fn test_ble_peripheral_denies_haptics_by_default() {
-    // Deny-by-default posture (user decision 2026-07-02): a freshly created
-    // peripheral is merely Discovered and must refuse privileged commands
-    // without any explicit trust transition.
-    let peripheral =
-        BlePeripheral::new(ConnectionConfig::default()).expect("BLE peripheral should initialize");
-
-    let error = peripheral
-        .simulate_haptic_command("confirm", 1.0, 250)
-        .await
-        .expect_err("default trust state must deny privileged haptics");
-
-    assert!(
-        error
-            .to_string()
-            .contains("device is not enrolled for privileged command execution")
-    );
-}
-
-#[tokio::test]
-async fn test_ble_peripheral_denies_haptics_when_trust_is_not_enrolled() {
-    let peripheral =
-        BlePeripheral::new(ConnectionConfig::default()).expect("BLE peripheral should initialize");
-
-    peripheral
-        .transition_trust_state(TrustState::Bonded)
-        .await
-        .expect("trust state transition should succeed");
-
-    let error = peripheral
-        .simulate_haptic_command("notify", 0.8, 300)
-        .await
-        .expect_err("bonded-only device should not allow privileged haptics");
-
-    assert!(
-        error
-            .to_string()
-            .contains("device is not enrolled for privileged command execution")
-    );
-}
-
-#[tokio::test]
-async fn test_ble_peripheral_denies_haptics_when_low_battery_degraded() {
-    let peripheral =
-        BlePeripheral::new(ConnectionConfig::default()).expect("BLE peripheral should initialize");
-
-    // Trust now defaults to deny (Discovered); enroll explicitly so this test
-    // exercises the low-battery gate rather than the trust gate.
-    peripheral
-        .transition_trust_state(TrustState::Enrolled)
-        .await
-        .expect("trust state transition should succeed");
-
-    peripheral
-        .set_battery_level(5)
-        .await
-        .expect("battery update should succeed");
-
-    let snapshot = peripheral.get_protocol_state_snapshot().await;
-    assert!(snapshot.degraded_modes.contains(&DegradedMode::LowBattery));
-    assert!(!snapshot.privileged_actions_enabled);
-
-    let error = peripheral
-        .simulate_haptic_command("notify", 0.8, 300)
-        .await
-        .expect_err("low-battery degraded mode should block privileged haptics");
-
-    assert!(
-        error
-            .to_string()
-            .contains("device is in low-battery degraded mode")
-    );
 }
 
 #[tokio::test]
@@ -694,7 +368,7 @@ async fn test_state_snapshot_projection_uses_state_characteristic_and_high_prior
         privileged_actions_enabled: false,
     };
 
-    let event = ProtocolEnvelope::event(9, 900, SimulatorEvent::StateSnapshot(snapshot));
+    let event = event_envelope(9, 900, DeviceEvent::StateSnapshot(snapshot));
     let hub = ProtocolAdapterHub::new(None);
     let projection = hub
         .fan_out_event(&event)
@@ -712,4 +386,28 @@ async fn test_state_snapshot_projection_uses_state_characteristic_and_high_prior
         },
         other => panic!("expected MCP notification, got {other:?}"),
     }
+}
+
+#[test]
+fn test_legacy_haptic_names_map_to_the_ratified_vocabulary() {
+    let pattern = |name| haptic_from_legacy_parts(name, 0.8, 300).pattern;
+    assert_eq!(pattern("notify"), SemanticHapticPattern::Tick);
+    assert_eq!(pattern("success"), SemanticHapticPattern::Confirm);
+    assert_eq!(
+        pattern("buzz"),
+        SemanticHapticPattern::Custom {
+            intensity: 0.8,
+            duration_ms: 300
+        }
+    );
+}
+
+#[test]
+fn test_waveform_duration_counts_samples_not_bytes() {
+    use base64::Engine as _;
+    let data = base64::engine::general_purpose::STANDARD.encode([0u8; 1600]);
+    assert_eq!(
+        waveform_playback_duration(&data, 8000),
+        Duration::from_millis(100)
+    );
 }

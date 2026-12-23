@@ -8,6 +8,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Simulates any device described by a `*.device.json` file (`--device`, `--overlay`, `--set`; format in gestura-sdk `docs/DEVICES.md`). Built in: the Haptica Harmony B1, and a made-up desk dial as an example.
+- `--serve <port>`: apps and tests on this computer connect over WebSocket with no Bluetooth (`docs/WEBSOCKET.md`), and a browser can show the window.
+- `--mode headless`, `--manual-pairing`, `--strict`.
+- Battery and charger follow the device file: capacity, loads, voltage curve, charging temperatures, alignment. A flat device goes off.
+- Settings and the raw sensor stream over real Bluetooth, and the device information service.
+- Long haptic commands arrive in several writes and are joined by the rules of ring firmware 0.2.0. One write ends at 512 bytes, as over Bluetooth, so an app that relied on longer ones now fails here instead of on the ring.
+- The ring's limits on waveforms, and its reasons for not playing one.
+- The simulated ring makes gestures with the simulator's own code and its own thresholds, which a device file can change.
+- The settings and haptic test cases shared with the ring firmware run against the simulated ring as well.
+
+### Changed
+- Haptics play for any bonded host, as on the ring. They used to need `enrolled`, which nothing outside a test could reach, so every haptic was refused. `--strict` keeps the old rule.
+- The wire types come from `gestura-protocol` instead of a copy that had fallen behind.
+- The library's `BlePeripheral` is replaced by `device::SimDevice` and `device::host::SimLink`. `--ring-type` still works as another name for `--device`.
+
+### Removed
+- The A1 and P1 rings: their specifications were made up. Each can come back as a device file.
+- `--config`, `--host` and `--port`, which did nothing.
+
+### Fixed
+- The window now drives the simulated device. Before, its buttons reached nothing, and an error at start-up stopped its keyboard and events.
+- In the window: the list of what happened stays in view on a device with options, the touch controls are out of use while the device is off, a choice that does nothing for the loaded device isn't shown, and a finger on the ring shows in the drawing.
+- Remote keys go to a paired host only, as on the ring.
+- Gestures typed in the terminal go through the same recognition as touches, with real sequence numbers and times.
+- The battery lost 1 % every 30 seconds whatever the load, and its level was sent in two different formats.
+- Waveforms were reported as lasting twice as long as they do.
+
+### Added earlier
 - `rotate` gesture (device-truth kind, protocol v0.3.0): new `GestureType::Rotate { direction }` in the emulator model, projected to `SemanticGesture::Rotate` on the wire and driven through the firmware engine (`UiGesture::RotateCw/Ccw`) under `device-core`. Reachable from the CLI (`↑`/`r`, `↓`/`R`), the Tauri `trigger_gesture` command (`rotate-cw`, `rotate-ccw`) and the web UI (buttons + arrow keys). Before this, no user input could produce a rotate.
 - Directional swipes from every input: the CLI `s` key now cycles Up → Right → Down → Left, `←`/`→` emit the horizontal slides that ARE the device-truth swipes, and `trigger_gesture` accepts `slide-up|down|left|right` / `swipe-left|right`. Before this, every input path hard-coded `SlideDirection::Up`.
 - Legacy-parts parser accepts `swipe` and `rotate`.

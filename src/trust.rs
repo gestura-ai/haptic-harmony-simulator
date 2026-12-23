@@ -6,35 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Trust state of the simulated device.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TrustState {
-    /// Device is visible but not trusted for privileged actions.
-    Discovered,
-    /// BLE pairing or equivalent secure association exists.
-    Bonded,
-    /// Device is explicitly trusted for privileged interaction flows.
-    Enrolled,
-    /// Device has stronger identity guarantees.
-    Attested,
-    /// Device has been revoked and must fail closed.
-    Revoked,
-}
-
-/// Degraded conditions that can gate privileged behavior.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DegradedMode {
-    /// Battery level is too low for non-essential activity.
-    LowBattery,
-    /// Sensor health or calibration is degraded.
-    SensorFault,
-    /// Firmware compatibility requirements are not met.
-    FirmwareMismatch,
-    /// Operator policy has blocked privileged activity.
-    OperatorBlocked,
-}
+pub use gestura_protocol::{DegradedMode, TrustState};
 
 /// Privileged actions evaluated by the safety policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
