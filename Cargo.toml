@@ -25,8 +25,8 @@ crossterm = { version = "0.28.1", features = ["event-stream"] }
 futures-util = "0.3"
 # Pinned to one gestura-sdk commit, the way gestura-app pins gestura-protocol.
 # Keep both on the same rev.
-gestura-device = { git = "https://github.com/gestura-ai/gestura-sdk", rev = "4f53ebc9edbadfe90d9cc98e4b023f07ffc8c316" }
-gestura-protocol = { git = "https://github.com/gestura-ai/gestura-sdk", rev = "4f53ebc9edbadfe90d9cc98e4b023f07ffc8c316" }
+gestura-device = { git = "https://github.com/gestura-ai/gestura-sdk", rev = "c29d5ee258885ecdb610748e33441f6cf3ed6904" }
+gestura-protocol = { git = "https://github.com/gestura-ai/gestura-sdk", rev = "c29d5ee258885ecdb610748e33441f6cf3ed6904" }
 reqwest = { version = "0.12.5", features = ["json"] }
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.142"

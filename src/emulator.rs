@@ -59,6 +59,8 @@ pub enum HapticPattern {
     /// Two short ticks (ratified vocabulary `double_tick`; feel values are
     /// placeholders pending cross-lane tuning on hardware)
     DoubleTick,
+    /// One steady buzz of half a second
+    Alert,
 }
 
 /// Gesture event with timing information

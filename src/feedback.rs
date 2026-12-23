@@ -260,6 +260,9 @@ impl FeedbackLoop {
             crate::emulator::HapticPattern::DoubleTick => {
                 println!("📳 Vibrate: double-tick pattern");
             }
+            crate::emulator::HapticPattern::Alert => {
+                println!("📳 Vibrate: alert pattern");
+            }
         }
         Ok(())
     }
