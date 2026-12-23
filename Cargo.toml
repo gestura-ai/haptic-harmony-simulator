@@ -1,6 +1,6 @@
 [package]
 name = "haptic-harmony-simulation"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 authors = ["Gestura AI Team"]
 description = "Advanced haptic ring simulation toolkit with BLE peripheral emulation"

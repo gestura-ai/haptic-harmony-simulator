@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
 ### Added
 - Simulates any device described by a `*.device.json` file (`--device`, `--overlay`, `--set`; format in gestura-sdk `docs/DEVICES.md`). Built in: the Haptica Harmony B1, and a made-up desk dial as an example.
 - `--serve <port>`: apps and tests on this computer connect over WebSocket with no Bluetooth (`docs/WEBSOCKET.md`), and a browser can show the window.
