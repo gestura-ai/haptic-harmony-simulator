@@ -29,6 +29,7 @@ jobs:
       matrix:
         include:
           - { runner: windows-latest, target: x86_64-pc-windows-msvc, bundles: 'nsis,msi', signing: --config packaging/windows/signing.conf.json }
+          - { runner: macos-15, target: aarch64-apple-darwin, bundles: 'app,dmg' }
     runs-on: ${{ matrix.runner }}
     name: Pack ${{ matrix.bundles }}
     defaults:
@@ -80,11 +81,12 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
         run: tauri build --config packaging/notices/release.conf.json ${{ matrix.signing }} --target ${{ matrix.target }} --features tauri-gui --bundles ${{ matrix.bundles }} -- --no-default-features
       - name: Sign the Windows command-line program
+        if: runner.os == 'Windows'
         env:
           ESIGNER_CREDENTIAL_ID: trial
         run: python scripts/sign_windows.py target/${{ matrix.target }}/release/haptic-harmony-simulation.exe
       - name: Verify Windows signatures
-        if: matrix.platform == 'windows'
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $nsis = Get-ChildItem -Path target -Recurse -Filter *.exe | Where-Object { $_.FullName -match '\\bundle\\nsis\\' } | Select-Object -First 1
@@ -101,7 +103,8 @@ jobs:
           if ($nsisSig.Status -ne 'Valid') { throw "NSIS signature is $($nsisSig.Status): $($nsisSig.StatusMessage)" }
           if ($program.Status -ne 'Valid') { throw "Program signature is $($program.Status): $($program.StatusMessage)" }
           if ($msiSig.Status -ne 'Valid') { throw "MSI signature is $($msiSig.Status): $($msiSig.StatusMessage)" }
-      - run: python scripts/collect_release_assets.py --platform windows --arch x64 --target ${{ matrix.target }} --output-dir dist && ls -l dist
+      - if: runner.os == 'Windows'
+        run: python scripts/collect_release_assets.py --platform windows --arch x64 --target ${{ matrix.target }} --output-dir dist && ls -l dist
       - name: What was signed
         if: always() && runner.os == 'Windows'
         run: cat "$RUNNER_TEMP/trial.p12.log"
@@ -128,6 +131,14 @@ jobs:
             Start-Sleep 12
             if ($r.HasExited) { throw "program ended with $($r.ExitCode)" }
             "window title: $((Get-Process -Id $r.Id).MainWindowTitle)"
+            if ($f.Extension -eq '.msi') {
+              Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+              $b = [Windows.Forms.SystemInformation]::VirtualScreen
+              $i = New-Object Drawing.Bitmap $b.Width, $b.Height
+              [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Left, $b.Top, 0, 0, $i.Size)
+              $m = New-Object IO.MemoryStream; $i.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)
+              "PICTURE"; [Convert]::ToBase64String($m.ToArray(), 'InsertLineBreaks'); "END"
+            }
             Stop-Process -Id $r.Id; Start-Sleep 2
             if ($f.Extension -eq '.msi') { $p = Start-Process msiexec -ArgumentList '/x',"`"$($f.FullName)`"",'/qn' -Wait -PassThru } else { $p = Start-Process "$($d.FullName)\uninstall.exe" -ArgumentList '/S' -Wait -PassThru; Start-Sleep 5 }
             "uninstaller exit code $($p.ExitCode), left behind: $((Get-ChildItem 'C:\Program Files' -Directory -Filter '*aptic*').Name)"
@@ -143,3 +154,4 @@ jobs:
           codesign -d --entitlements - "$app"
           cp -R "$app" /tmp/a.app; open /tmp/a.app; sleep 12
           pgrep -fl haptic-harmony
+          screencapture -x -t jpg /tmp/s.jpg && sips -Z 1400 /tmp/s.jpg >/dev/null && echo PICTURE && base64 -b 76 -i /tmp/s.jpg && echo END
